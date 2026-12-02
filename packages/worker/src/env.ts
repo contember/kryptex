@@ -41,6 +41,8 @@ export interface CheckedWorkerEnvironment {
 }
 
 export const LOCAL_TURNSTILE_DUMMY_SECRET = "1x0000000000000000000000000000000AA";
+// Kept out of the Worker entry module: workerd rejects an entry export that is not a handler.
+export const LOCAL_TURNSTILE_DUMMY_TOKEN = "XXXX.DUMMY.TOKEN.XXXX";
 
 function decodeSecret(value: unknown, name: string): Uint8Array {
   if (typeof value !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value)) {

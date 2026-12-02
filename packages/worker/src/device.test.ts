@@ -11,9 +11,9 @@ import { parseKxe1Envelope } from "@kryptex/contracts/envelopes";
 import { env, exports } from "cloudflare:workers";
 import { reset, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { encodeBase64Url, unixSeconds } from "./core.js";
-import { LOCAL_TURNSTILE_DUMMY_SECRET, type WorkerEnv } from "./env.js";
+import { LOCAL_TURNSTILE_DUMMY_SECRET, LOCAL_TURNSTILE_DUMMY_TOKEN, type WorkerEnv } from "./env.js";
 import { secureAssetResponse } from "./http.js";
-import { handleApiRequest, LOCAL_TURNSTILE_DUMMY_TOKEN, pagePolicy } from "./index.js";
+import { handleApiRequest, pagePolicy } from "./index.js";
 import { RECORD_KEY, spentRequestKey, type DeviceRecord } from "./state.js";
 
 const ORIGIN = "http://localhost:5173";

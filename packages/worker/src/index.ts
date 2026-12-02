@@ -50,6 +50,7 @@ import {
 import {
   checkWorkerEnvironment,
   type CheckedWorkerEnvironment,
+  LOCAL_TURNSTILE_DUMMY_TOKEN,
   type WorkerEnv,
   type WorkerSecurityEnvironment
 } from "./env.js";
@@ -87,7 +88,6 @@ export {
 
 const MAX_SMALL_BODY_BYTES = 8_192;
 const MAX_ENVELOPE_BODY_BYTES = 1_500_000;
-export const LOCAL_TURNSTILE_DUMMY_TOKEN = "XXXX.DUMMY.TOKEN.XXXX";
 const MUTATING_ROUTES: ReadonlySet<string> = new Set([
   API_ROUTES.createPermit,
   API_ROUTES.pairingApprove,

@@ -5,8 +5,8 @@ import { parseKxe1Envelope } from "@kryptex/contracts/envelopes";
 import { env } from "cloudflare:workers";
 import { reset } from "cloudflare:test";
 import { encodeBase64Url, unixSeconds } from "./core.js";
-import { LOCAL_TURNSTILE_DUMMY_SECRET, type WorkerEnv } from "./env.js";
-import { handleApiRequest, LOCAL_TURNSTILE_DUMMY_TOKEN } from "./index.js";
+import { LOCAL_TURNSTILE_DUMMY_SECRET, LOCAL_TURNSTILE_DUMMY_TOKEN, type WorkerEnv } from "./env.js";
+import { handleApiRequest } from "./index.js";
 
 const ORIGIN = "http://localhost:5173";
 const key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";

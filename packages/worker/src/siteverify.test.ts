@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { env } from "cloudflare:workers";
 import { reset } from "cloudflare:test";
-import { checkWorkerEnvironment, LOCAL_TURNSTILE_DUMMY_SECRET, type WorkerEnv, type WorkerSecurityEnvironment } from "./env.js";
-import { handleApiRequest, LOCAL_TURNSTILE_DUMMY_TOKEN, verifyTurnstile } from "./index.js";
+import { checkWorkerEnvironment, LOCAL_TURNSTILE_DUMMY_SECRET, LOCAL_TURNSTILE_DUMMY_TOKEN, type WorkerEnv, type WorkerSecurityEnvironment } from "./env.js";
+import { handleApiRequest, verifyTurnstile } from "./index.js";
 
 const key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const ORIGIN = "http://localhost:5173";
