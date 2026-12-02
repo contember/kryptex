@@ -60,7 +60,9 @@ Start the local Worker and Vite application:
 bun run dev
 ```
 
-Open exactly `http://localhost:5173`. The checked-in local Worker configuration expects:
+Open exactly `http://localhost:5173`. In `vite dev` only, a plugin in `packages/web/vite.config.ts` adds `'unsafe-inline'` to the Worker's `script-src` and `style-src`, because Vite's dev client injects an inline React Refresh preamble and inline styles. `vite build`, `vite preview` and the deployed Worker send the unmodified policy.
+
+The checked-in local Worker configuration expects:
 
 | Setting | Local value |
 | --- | --- |
