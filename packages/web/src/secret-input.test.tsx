@@ -70,4 +70,11 @@ describe("value input", () => {
     expect(attribute(longSecret, "textarea", "autocorrect")).toBe("off");
     expect(attribute(longSecret, "textarea", "autocapitalize")).toBe("off");
   });
+
+  it("locks every type of control once the answer is sealed", () => {
+    for (const [type, element] of [["secret", "input"], ["text", "input"], ["long-secret", "textarea"], ["long-text", "textarea"]] satisfies readonly (readonly [ValueFieldType, string])[]) {
+      const markup = renderToStaticMarkup(<ValueInput disabled label="Value" onChange={() => undefined} subject="Value" type={type} value="" />);
+      expect(attribute(markup, element, "disabled")).toBe("");
+    }
+  });
 });
