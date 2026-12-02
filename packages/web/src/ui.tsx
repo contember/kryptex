@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode, RefObject, SyntheticEvent } from "react";
 import { Link, useBlocker } from "react-router";
 
-import { formatExactTime, formatTimeLeft } from "./format";
+import type { ValueFieldType } from "@kryptex/contracts/payloads";
+import { formatExactTime, formatTimeLeft, isMultilineField, isSensitiveField } from "./format";
 import type { FragmentCapture } from "./fragment";
 import { isValidCrockfordFactor, normalizeCrockfordFactor, type PassphraseStrength } from "./validation";
 
@@ -278,6 +279,18 @@ export function SecretInput({ label, subject, value, onChange, disabled = false 
     </label>
     <button aria-controls={inputId} aria-label={`${action} ${subject}`} className="quiet-button" onClick={() => { setRevealed((current) => !current); }} type="button">{action}</button>
   </div>;
+}
+
+/** Entry for one value of a given type, shared by the send and answer pages so both treat each type the same way. */
+export function ValueInput({ type, label, subject, value, onChange, disabled = false }: { readonly type: ValueFieldType; readonly label: string; readonly subject: string; readonly value: string; readonly onChange: (value: string) => void; readonly disabled?: boolean }) {
+  if (type === "secret") return <SecretInput disabled={disabled} label={label} onChange={onChange} subject={subject} value={value} />;
+  const sensitive = isSensitiveField(type);
+  return <label>
+    <span>{label}</span>
+    {isMultilineField(type)
+      ? <textarea autoCapitalize={sensitive ? "off" : undefined} autoComplete="off" autoCorrect={sensitive ? "off" : undefined} disabled={disabled} onChange={(event) => { onChange(event.currentTarget.value); }} rows={4} spellCheck={!sensitive} value={value} />
+      : <input autoComplete="off" disabled={disabled} onChange={(event) => { onChange(event.currentTarget.value); }} spellCheck type="text" value={value} />}
+  </label>;
 }
 
 export function SecretField({ label, value, codeLike = true }: { readonly label: string; readonly value: string; readonly codeLike?: boolean }) {

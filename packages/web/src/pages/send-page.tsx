@@ -7,8 +7,8 @@ import { deriveSendKeys, encodeBase64Url, encryptSendEnvelope, randomBytes } fro
 import { ApiFailure, reconcileSendCreation } from "@kryptex/client";
 import { useClient } from "../client-context";
 import { artifactUrl, createFactor, type FactorMaterial } from "../crypto-flow";
-import { DEFAULT_TTL, TTL_CHOICES, VALUE_FIELD_TYPES, formatFieldType, formatOpenAllowance, formatTtl, isMultilineField, isSensitiveField, isValueFieldType } from "../format";
-import { AdvancedDisclosure, ExpiryNote, FieldHint, NavigationGuard, OperationNotice, PageIntro, PassphraseFields, PolicySummary, ProtectionOptions, SecretInput, ShareSlip, StatusMessage, type OperationState, type Protection, type ShareArtifact } from "../ui";
+import { DEFAULT_TTL, TTL_CHOICES, VALUE_FIELD_TYPES, formatFieldType, formatOpenAllowance, formatTtl, isValueFieldType } from "../format";
+import { AdvancedDisclosure, ExpiryNote, FieldHint, NavigationGuard, OperationNotice, PageIntro, PassphraseFields, PolicySummary, ProtectionOptions, ShareSlip, StatusMessage, ValueInput, type OperationState, type Protection, type ShareArtifact } from "../ui";
 import { validatePassphrase, validateSendDraft } from "../validation";
 import { gatePath } from "../verification";
 
@@ -41,6 +41,8 @@ export function SendPage() {
   const [mode, setMode] = useState<"text" | "fields">("text");
   const [text, setText] = useState("");
   const [fields, setFields] = useState<readonly SendField[]>([{ label: "API key", type: "secret", value: "" }]);
+  // Row keys live beside the fields, never inside them, because the fields are encrypted as they are.
+  const [rowKeys, setRowKeys] = useState<readonly number[]>([0]);
   const [protection, setProtection] = useState<Protection>("second-key");
   const [passphrase, setPassphrase] = useState("");
   const [confirmation, setConfirmation] = useState("");
@@ -64,6 +66,14 @@ export function SendPage() {
   }
   function selectFieldType(index: number, type: ValueFieldType): void {
     setFields(fields.map((field, fieldIndex) => fieldIndex === index ? { ...field, type } : field));
+  }
+  function addField(): void {
+    setFields([...fields, { label: "", type: "secret", value: "" }]);
+    setRowKeys([...rowKeys, rowKeys.reduce((highest, key) => Math.max(highest, key), -1) + 1]);
+  }
+  function removeField(index: number): void {
+    setFields(fields.filter((_field, fieldIndex) => fieldIndex !== index));
+    setRowKeys(rowKeys.filter((_key, keyIndex) => keyIndex !== index));
   }
   function selectTtl(value: number): void { if (isTtlSeconds(value)) setTtl(value); }
 
@@ -181,16 +191,10 @@ export function SendPage() {
         : <div className="field-block">
           <span className="field-block__label">Values</span>
           <div className="inline-fields">
-            {fields.map((field, index) => <div key={index}>
+            {fields.map((field, index) => <div key={rowKeys[index]}>
               <label><span>Label</span><input onChange={(event) => { updateField(index, "label", event.currentTarget.value); }} placeholder="Database password" value={field.label} /></label>
-              {field.type === "secret"
-                ? <SecretInput label="Value" onChange={(value) => { updateField(index, "value", value); }} subject={field.label.trim() === "" ? "value" : field.label.trim()} value={field.value} />
-                : <label><span>Value</span>
-                  {isMultilineField(field.type)
-                    ? <textarea autoComplete="off" onChange={(event) => { updateField(index, "value", event.currentTarget.value); }} rows={4} spellCheck={!isSensitiveField(field.type)} value={field.value} />
-                    : <input autoComplete="off" onChange={(event) => { updateField(index, "value", event.currentTarget.value); }} spellCheck type="text" value={field.value} />}
-                </label>}
-              {fields.length > 1 ? <button className="quiet-button" onClick={() => { setFields(fields.filter((_field, fieldIndex) => fieldIndex !== index)); }} type="button">Remove</button> : null}
+              <ValueInput label="Value" onChange={(value) => { updateField(index, "value", value); }} subject={field.label.trim() === "" ? "value" : field.label.trim()} type={field.type} value={field.value} />
+              {fields.length > 1 ? <button className="quiet-button" onClick={() => { removeField(index); }} type="button">Remove</button> : null}
               <details className="inline-fields__options">
                 <summary>Type: {formatFieldType(field.type)}</summary>
                 <div>
@@ -205,7 +209,7 @@ export function SendPage() {
             </div>)}
           </div>
           <div className="field-block__actions">
-            <button className="secondary-button" disabled={fields.length >= 32} onClick={() => { setFields([...fields, { label: "", type: "secret", value: "" }]); }} type="button">Add another value</button>
+            <button className="secondary-button" disabled={fields.length >= 32} onClick={addField} type="button">Add another value</button>
           </div>
           {started && !draft.valid ? <StatusMessage tone="warning">{draft.message}</StatusMessage> : <FieldHint>{started ? draft.message : "Each value gets its own label, so the recipient knows what is what."}</FieldHint>}
         </div>}
