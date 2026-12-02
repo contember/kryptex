@@ -5,7 +5,7 @@ import { useClient } from "../client-context";
 import { checkedResponseExpiry, classifyReadFailure, classifySubmitFailure, consumeBundle, exactEnvelopeForRetry, factorFromInput } from "../crypto-flow";
 import { isMultilineField, isSensitiveField } from "../format";
 import type { FragmentCapture } from "../fragment";
-import { FactorInput, FieldHint, FragmentNotice, LinkProblem, OperationNotice, PageIntro, StatusMessage, normalizedFactorInput, type OperationState } from "../ui";
+import { FactorInput, FieldHint, FragmentNotice, LinkProblem, OperationNotice, PageIntro, SecretInput, StatusMessage, normalizedFactorInput, type OperationState } from "../ui";
 import { validateRequestAnswers } from "../validation";
 
 interface OpenedSchema { readonly clientNotAfter: number; readonly digest: Uint8Array<ArrayBuffer>; readonly schema: RequestSchemaPayload; readonly serverExpiresAt: number; readonly writeToken: string; }
@@ -87,12 +87,14 @@ export function WriterPage({ capture }: { readonly capture: FragmentCapture }) {
                 {field.help.length === 0 ? null : <p>{field.help}</p>}
               </div>
               : <div className="field-block" key={field.id}>
-                <label>
-                  <span>{field.label}{field.required ? "" : " (optional)"}</span>
-                  {isMultilineField(field.type)
-                    ? <textarea autoCapitalize={isSensitiveField(field.type) ? "off" : undefined} autoCorrect={isSensitiveField(field.type) ? "off" : undefined} disabled={sealed} onChange={(event) => { setAnswers({ ...answers, [field.id]: event.currentTarget.value }); }} rows={4} spellCheck={!isSensitiveField(field.type)} value={answers[field.id] ?? ""} />
-                    : <input autoCapitalize={isSensitiveField(field.type) ? "off" : undefined} autoComplete="off" autoCorrect={isSensitiveField(field.type) ? "off" : undefined} disabled={sealed} onChange={(event) => { setAnswers({ ...answers, [field.id]: event.currentTarget.value }); }} spellCheck={!isSensitiveField(field.type)} type={isSensitiveField(field.type) ? "password" : "text"} value={answers[field.id] ?? ""} />}
-                </label>
+                {field.type === "secret"
+                  ? <SecretInput disabled={sealed} label={`${field.label}${field.required ? "" : " (optional)"}`} onChange={(value) => { setAnswers({ ...answers, [field.id]: value }); }} subject={field.label} value={answers[field.id] ?? ""} />
+                  : <label>
+                    <span>{field.label}{field.required ? "" : " (optional)"}</span>
+                    {isMultilineField(field.type)
+                      ? <textarea autoCapitalize={isSensitiveField(field.type) ? "off" : undefined} autoCorrect={isSensitiveField(field.type) ? "off" : undefined} disabled={sealed} onChange={(event) => { setAnswers({ ...answers, [field.id]: event.currentTarget.value }); }} rows={4} spellCheck={!isSensitiveField(field.type)} value={answers[field.id] ?? ""} />
+                      : <input autoComplete="off" disabled={sealed} onChange={(event) => { setAnswers({ ...answers, [field.id]: event.currentTarget.value }); }} spellCheck type="text" value={answers[field.id] ?? ""} />}
+                  </label>}
                 {field.help.length === 0 ? null : <span className="field-hint field-hint--requester">{field.help}</span>}
               </div>)}
           </div>

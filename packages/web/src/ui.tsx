@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode, RefObject, SyntheticEvent } from "react";
 import { Link, useBlocker } from "react-router";
 
@@ -260,6 +260,24 @@ export function ShareSlip({ title, note, artifacts, saved, onSaved, children }: 
       {complete ? children : null}
     </footer>
   </section>;
+}
+
+/**
+ * Single-line secret entry, masked until the person asks to see it. The toggle never leaves this component, and the
+ * input refuses autocomplete, autocorrect and spellcheck in both states, so showing it cannot send or rewrite the value.
+ * The button sits outside the label so its text does not become part of the input's accessible name.
+ */
+export function SecretInput({ label, subject, value, onChange, disabled = false }: { readonly label: string; readonly subject: string; readonly value: string; readonly onChange: (value: string) => void; readonly disabled?: boolean }) {
+  const [revealed, setRevealed] = useState(false);
+  const inputId = useId();
+  const action = revealed ? "Hide" : "Show";
+  return <div className="secret-input">
+    <label>
+      <span>{label}</span>
+      <input autoCapitalize="off" autoComplete="off" autoCorrect="off" className="mono" disabled={disabled} id={inputId} onChange={(event) => { onChange(event.currentTarget.value); }} spellCheck={false} type={revealed ? "text" : "password"} value={value} />
+    </label>
+    <button aria-controls={inputId} aria-label={`${action} ${subject}`} className="quiet-button" onClick={() => { setRevealed((current) => !current); }} type="button">{action}</button>
+  </div>;
 }
 
 export function SecretField({ label, value, codeLike = true }: { readonly label: string; readonly value: string; readonly codeLike?: boolean }) {

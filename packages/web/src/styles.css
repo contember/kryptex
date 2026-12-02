@@ -250,7 +250,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 
 .simple-form { display: grid; gap: var(--s-5); }
 .field-block { display: grid; gap: var(--s-2); }
-.field-block > label, .passphrase-fields label, .inline-fields label, .request-item > label { display: grid; gap: 6px; font-size: var(--t-base); font-weight: 600; }
+.field-block > label, .secret-input > label, .passphrase-fields label, .inline-fields label, .request-item > label { display: grid; gap: 6px; font-size: var(--t-base); font-weight: 600; }
 label.field-block > span:first-child { font-size: var(--t-base); font-weight: 600; }
 .field-block > .quiet-button { justify-self: start; }
 .field-block__label { font-size: var(--t-base); font-weight: 600; }
@@ -263,6 +263,10 @@ input::placeholder, textarea::placeholder { color: var(--ink-3); opacity: 0.8; }
 textarea { min-height: 132px; line-height: 1.55; resize: vertical; }
 select { appearance: none; padding-right: var(--s-6); cursor: pointer; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%); background-position: calc(100% - 1rem) 55%, calc(100% - 0.6875rem) 55%; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; }
 input[type="number"] { max-width: 140px; }
+/* The Show/Hide toggle sits over the right end of the input, outside its label. */
+.secret-input { position: relative; }
+.secret-input input { padding-right: 4.75rem; }
+.secret-input > button { position: absolute; right: 4px; bottom: 4px; min-height: calc(var(--control-height) - 8px); padding: 0 var(--s-3); font-size: var(--t-sm); }
 .field-hint { display: block; color: var(--ink-3); font-size: var(--t-sm); font-weight: 400; line-height: 1.5; }
 .field-hint--good { color: var(--lamp-ok); }
 .field-hint--requester { padding-left: var(--s-3); border-left: 2px solid var(--lamp-run); }

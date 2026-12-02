@@ -8,7 +8,7 @@ import { ApiFailure, reconcileSendCreation } from "@kryptex/client";
 import { useClient } from "../client-context";
 import { artifactUrl, createFactor, type FactorMaterial } from "../crypto-flow";
 import { DEFAULT_TTL, TTL_CHOICES, VALUE_FIELD_TYPES, formatFieldType, formatOpenAllowance, formatTtl, isMultilineField, isSensitiveField, isValueFieldType } from "../format";
-import { AdvancedDisclosure, ExpiryNote, FieldHint, NavigationGuard, OperationNotice, PageIntro, PassphraseFields, PolicySummary, ProtectionOptions, ShareSlip, StatusMessage, type OperationState, type Protection, type ShareArtifact } from "../ui";
+import { AdvancedDisclosure, ExpiryNote, FieldHint, NavigationGuard, OperationNotice, PageIntro, PassphraseFields, PolicySummary, ProtectionOptions, SecretInput, ShareSlip, StatusMessage, type OperationState, type Protection, type ShareArtifact } from "../ui";
 import { validatePassphrase, validateSendDraft } from "../validation";
 import { gatePath } from "../verification";
 
@@ -183,11 +183,13 @@ export function SendPage() {
           <div className="inline-fields">
             {fields.map((field, index) => <div key={index}>
               <label><span>Label</span><input onChange={(event) => { updateField(index, "label", event.currentTarget.value); }} placeholder="Database password" value={field.label} /></label>
-              <label><span>Value</span>
-                {isMultilineField(field.type)
-                  ? <textarea autoComplete="off" onChange={(event) => { updateField(index, "value", event.currentTarget.value); }} rows={4} spellCheck={!isSensitiveField(field.type)} value={field.value} />
-                  : <input autoComplete="off" onChange={(event) => { updateField(index, "value", event.currentTarget.value); }} spellCheck={!isSensitiveField(field.type)} type={isSensitiveField(field.type) ? "password" : "text"} value={field.value} />}
-              </label>
+              {field.type === "secret"
+                ? <SecretInput label="Value" onChange={(value) => { updateField(index, "value", value); }} subject={field.label.trim() === "" ? "value" : field.label.trim()} value={field.value} />
+                : <label><span>Value</span>
+                  {isMultilineField(field.type)
+                    ? <textarea autoComplete="off" onChange={(event) => { updateField(index, "value", event.currentTarget.value); }} rows={4} spellCheck={!isSensitiveField(field.type)} value={field.value} />
+                    : <input autoComplete="off" onChange={(event) => { updateField(index, "value", event.currentTarget.value); }} spellCheck type="text" value={field.value} />}
+                </label>}
               {fields.length > 1 ? <button className="quiet-button" onClick={() => { setFields(fields.filter((_field, fieldIndex) => fieldIndex !== index)); }} type="button">Remove</button> : null}
               <details className="inline-fields__options">
                 <summary>Type: {formatFieldType(field.type)}</summary>
