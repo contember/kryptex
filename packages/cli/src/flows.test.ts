@@ -584,7 +584,21 @@ describe("send", () => {
     const handoff = readFileSync(join(project, "handoff.txt"), "utf8");
     const secondKey = /^Second key: (.+)$/mu.exec(handoff)?.[1] ?? "";
     expect(secondKey).not.toBe("");
-    expect(handoff).toMatch(/^Management link: https:\/\/kryptex\.example\/m#/mu);
+    const managementLink = /^Management link: (https:\/\/kryptex\.example\/m#.+)$/mu.exec(handoff)?.[1] ?? "";
+    const expires = /^Expires: (.+)$/mu.exec(handoff)?.[1] ?? "";
+    // Pinned byte for byte: a record left in `handoff` by an earlier CLI accepts its already-written file only if it is identical.
+    expect(handoff).toBe([
+      "Kryptex hand-off",
+      "",
+      `Second key: ${secondKey}`,
+      "Send the second key to the recipient through a different channel than the recipient link: a call, a chat on another device, or in person. Never append it to the link.",
+      "",
+      `Management link: ${managementLink}`,
+      "Keep the management link for yourself. It lets you check releases, shorten the expiry, or revoke the secret.",
+      "",
+      `Expires: ${expires}`,
+      ""
+    ].join("\n"));
     for (const output of printed) {
       expect(output).not.toContain(SECRET);
       expect(output).not.toContain(secondKey);
