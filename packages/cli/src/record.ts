@@ -93,7 +93,8 @@ export interface SendAttempt {
   readonly envelope: string;
   readonly locator: string;
   readonly manageSeed: string;
-  readonly secondKey: string;
+  /** `null` for a link-only send. */
+  readonly secondKey: string | null;
   readonly sendSeed: string;
   readonly settleNotAfter: number;
 }
@@ -101,7 +102,8 @@ export interface SendAttempt {
 export interface CreatedSend {
   readonly locator: string;
   readonly manageSeed: string;
-  readonly secondKey: string;
+  /** `null` for a link-only send. */
+  readonly secondKey: string | null;
   readonly sendSeed: string;
   readonly serverExpiresAt: number;
 }
@@ -140,11 +142,15 @@ export interface SendSource {
   readonly path: string;
 }
 
+/** `link-only` is factor mode 0, `second-key` factor mode 2; the names follow the web client. */
+export type SendProtection = "link-only" | "second-key";
+
 export interface SendRecord extends CommonRecord {
   readonly handoffPath: string;
   readonly kind: "send";
   readonly maxRetrievals: number;
   readonly phase: SendPhase;
+  readonly protection: SendProtection;
   readonly projectRoot: string;
   readonly source: SendSource;
   readonly ttl: TtlSeconds;
@@ -287,7 +293,7 @@ function parseSendAttempt(value: unknown): SendAttempt {
     envelope: base64UrlText(field(object, "envelope"), "envelope"),
     locator: base64UrlValue(field(object, "locator"), 16, "locator"),
     manageSeed: base64UrlValue(field(object, "manageSeed"), 32, "manageSeed"),
-    secondKey: base64UrlValue(field(object, "secondKey"), 16, "secondKey"),
+    secondKey: nullable(field(object, "secondKey"), (entry) => base64UrlValue(entry, 16, "secondKey")),
     sendSeed: base64UrlValue(field(object, "sendSeed"), 32, "sendSeed"),
     settleNotAfter: integerValue(field(object, "settleNotAfter"), "settleNotAfter")
   };
@@ -298,7 +304,7 @@ function parseCreatedSend(value: unknown): CreatedSend {
   return {
     locator: base64UrlValue(field(object, "locator"), 16, "locator"),
     manageSeed: base64UrlValue(field(object, "manageSeed"), 32, "manageSeed"),
-    secondKey: base64UrlValue(field(object, "secondKey"), 16, "secondKey"),
+    secondKey: nullable(field(object, "secondKey"), (entry) => base64UrlValue(entry, 16, "secondKey")),
     sendSeed: base64UrlValue(field(object, "sendSeed"), 32, "sendSeed"),
     serverExpiresAt: integerValue(field(object, "serverExpiresAt"), "serverExpiresAt")
   };
@@ -324,6 +330,13 @@ function parseSendPhase(value: unknown): SendPhase {
     };
   }
   return { error: literal(field(exactObject(value, ["error", "name"], "phase"), "error"), ERROR_CODES, "error"), name };
+}
+
+/** The stored second key must agree with the protection, so a record never mixes factor modes. */
+function checkSendProtection(phase: SendPhase, protection: SendProtection): SendPhase {
+  const send = phase.name === "handoff" ? phase.send : phase.name === "creating" ? phase.attempt : null;
+  if (send !== null && (send.secondKey !== null) !== (protection === "second-key")) throw new ShapeError("secondKey");
+  return phase;
 }
 
 function parseStoredField(value: unknown): StoredField {
@@ -360,9 +373,11 @@ export function parseRecord(value: unknown): OperationRecord {
   // Records written before device grants have no `deviceDays`; their later pairings ask for the default.
   const hasDeviceDays = "deviceDays" in value;
   const commonKeys = hasDeviceDays ? [...COMMON_KEYS, "deviceDays"] : COMMON_KEYS;
+  // Sends recorded before link-only sends have no `protection`; every one of them used a second key.
+  const hasProtection = "protection" in value;
   const object = kind === "request"
     ? exactObject(value, [...commonKeys, "fields", "sink", "title", "ttl"], "record")
-    : exactObject(value, [...commonKeys, "handoffPath", "maxRetrievals", "source", "ttl"], "record");
+    : exactObject(value, [...commonKeys, "handoffPath", "maxRetrievals", "source", "ttl", ...(hasProtection ? ["protection"] : [])], "record");
   const common: CommonRecord = {
     createdAt: integerValue(field(object, "createdAt"), "createdAt"),
     cwd: stringValue(field(object, "cwd"), "cwd"),
@@ -389,13 +404,15 @@ export function parseRecord(value: unknown): OperationRecord {
     };
   }
   const source = exactObject(field(object, "source"), ["dialect", "keys", "path"], "source");
+  const protection = hasProtection ? literal(field(object, "protection"), ["link-only", "second-key"], "protection") : "second-key";
   return {
     ...common,
     handoffPath: stringValue(field(object, "handoffPath"), "handoffPath"),
     kind,
     maxRetrievals: integerValue(field(object, "maxRetrievals"), "maxRetrievals"),
-    phase: parseSendPhase(field(object, "phase")),
+    phase: checkSendProtection(parseSendPhase(field(object, "phase")), protection),
     projectRoot: stringValue(field(object, "projectRoot"), "projectRoot"),
+    protection,
     source: {
       dialect: literal(field(source, "dialect"), ["expand", "literal"], "source.dialect"),
       keys: stringList(field(source, "keys"), "source.keys"),

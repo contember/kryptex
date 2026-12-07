@@ -57,14 +57,15 @@ async function buildAttempt(record: SendRecord, serverTime: number): Promise<{ r
     fields: [...values].map(([label, value]) => ({ label, type: "secret", value })),
     kind: "fields"
   };
-  const secondKey = randomBytes(16);
+  const secondKey = record.protection === "second-key" ? randomBytes(16) : null;
+  const factorMode = secondKey === null ? 0 : 2;
   const sendSeed = randomBytes(32);
   const manageSeed = randomBytes(32);
-  const keys = await deriveSendKeys(sendSeed, manageSeed, 2, await deriveRandomFactor(secondKey));
+  const keys = await deriveSendKeys(sendSeed, manageSeed, factorMode, secondKey === null ? undefined : await deriveRandomFactor(secondKey));
   const clientNotAfter = serverTime + record.ttl;
   let envelope: Uint8Array;
   try {
-    envelope = await encryptSendEnvelope({ clientNotAfter, contentKey: keys.contentKey, factorMode: 2, maxRetrievals: record.maxRetrievals, payload });
+    envelope = await encryptSendEnvelope({ clientNotAfter, contentKey: keys.contentKey, factorMode, maxRetrievals: record.maxRetrievals, payload });
   } catch {
     throw new CliError("source_invalid");
   }
@@ -75,7 +76,7 @@ async function buildAttempt(record: SendRecord, serverTime: number): Promise<{ r
       envelope: encodeBase64Url(envelope),
       locator: encodeBase64Url(keys.locator),
       manageSeed: encodeBase64Url(manageSeed),
-      secondKey: encodeBase64Url(secondKey),
+      secondKey: secondKey === null ? null : encodeBase64Url(secondKey),
       sendSeed: encodeBase64Url(sendSeed),
       settleNotAfter: serverTime + 60
     },
@@ -96,7 +97,7 @@ function createdFromAttempt(attempt: SendAttempt, serverExpiresAt: number): Crea
 
 export function recipientUrl(origin: string, send: CreatedSend): string {
   const bundle = encodeBundle({
-    factorMode: 2,
+    factorMode: send.secondKey === null ? 0 : 2,
     kind: 1,
     salt: new Uint8Array(16),
     sendSeed: decodeBase64Url(send.sendSeed),
@@ -117,11 +118,16 @@ export function managementUrl(origin: string, send: CreatedSend): string {
 
 /** The whole file is derived from the stored send, so a retry after a crash can recognize its own earlier write. */
 export function handoffContent(origin: string, send: CreatedSend): string {
+  const protection = send.secondKey === null
+    ? ["The recipient link alone opens the secret. Anyone holding it can open it until its opens run out or it expires."]
+    : [
+      `Second key: ${encodeRandomFactor(decodeBase64Url(send.secondKey))}`,
+      "Send the second key to the recipient through a different channel than the recipient link: a call, a chat on another device, or in person. Never append it to the link."
+    ];
   return [
     "Kryptex hand-off",
     "",
-    `Second key: ${encodeRandomFactor(decodeBase64Url(send.secondKey))}`,
-    "Send the second key to the recipient through a different channel than the recipient link: a call, a chat on another device, or in person. Never append it to the link.",
+    ...protection,
     "",
     `Management link: ${managementUrl(origin, send)}`,
     "Keep the management link for yourself. It lets you check releases, shorten the expiry, or revoke the secret.",

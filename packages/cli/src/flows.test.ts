@@ -526,36 +526,110 @@ async function createOtherForm(): Promise<string> {
   return text((await kryptex("wait", handle)).output, "writeUrl");
 }
 
+const SEND_ARGS = ["send", "create", "--from-env-file", ".env", "--env-dialect", "literal", "--key", "API_KEY", "--key", "REGION", "--handoff-file", "handoff.txt"];
+const SENT_PAYLOAD = { fields: [{ label: "API_KEY", type: "secret", value: SECRET }, { label: "REGION", type: "secret", value: "eu" }], kind: "fields" };
+
+/** Pairs and creates a send, and returns the recipient link the agent hands over. */
+async function createSend(...extra: string[]): Promise<{ readonly handle: string; readonly recipientUrl: string }> {
+  writeFileSync(join(project, ".env"), `API_KEY=${SECRET}\nREGION=eu\n`);
+  const created = await kryptex(...SEND_ARGS, ...extra);
+  expect(created).toMatchObject({ exitCode: 3, output: { action: "pair", kind: "send" } });
+  const handle = text(created.output, "handle");
+  service.approved = true;
+  const handed = await kryptex("wait", handle);
+  expect(handed).toMatchObject({ exitCode: 3, output: { action: "hand_over_recipient_link", handle, handoffFile: "handoff.txt", state: "created" } });
+  expect(await kryptex("wait", handle)).toMatchObject({ exitCode: 0, output: { state: "created" } });
+  return { handle, recipientUrl: text(handed.output, "recipientUrl") };
+}
+
+/** Opens the stored send as the web pickup does, from the recipient link and, for factor mode 2, the second key. */
+async function openSend(recipientUrl: string, secondKey: string | null): Promise<{ readonly factorMode: number; readonly maxRetrievals: number; readonly payload: unknown }> {
+  const bundle = decodeBundle(recipientUrl.slice(recipientUrl.indexOf("#") + 1));
+  if (bundle.kind !== 1) throw new Error("not a recipient link");
+  const factor = secondKey === null ? undefined : await deriveRandomFactor(decodeRandomFactor(secondKey));
+  const keys = await deriveSendRecipientKeys(bundle.sendSeed, bundle.factorMode, factor);
+  const stored = service.sends.get(encodeBase64Url(keys.locator));
+  if (stored === undefined) throw new Error("send not stored under the recipient locator");
+  const opened = await decryptSendEnvelope(stored.envelope, keys.contentKey, bundle.factorMode, stored.serverExpiresAt, service.seconds);
+  return { factorMode: bundle.factorMode, maxRetrievals: parseKxe1Header(stored.envelope).maxRetrievals, payload: opened.payload };
+}
+
+function recordPath(handle: string): string {
+  return join(state, `${handle}.json`);
+}
+
+/** Rewrites an operation record as an earlier CLI or a corruption would have left it. */
+function rewriteRecord(handle: string, change: (record: Record<string, unknown>) => Record<string, unknown>): void {
+  const parsed: unknown = JSON.parse(readFileSync(recordPath(handle), "utf8"));
+  if (typeof parsed !== "object" || parsed === null) throw new Error("record is not an object");
+  writeFileSync(recordPath(handle), JSON.stringify(change({ ...parsed })), { mode: 0o600 });
+}
+
 describe("send", () => {
-  it("creates a send whose second key exists only in the hand-off file", async () => {
-    writeFileSync(join(project, ".env"), `API_KEY=${SECRET}\nREGION=eu\n`);
-    const created = await kryptex("send", "create", "--from-env-file", ".env", "--env-dialect", "literal", "--key", "API_KEY", "--key", "REGION", "--handoff-file", "handoff.txt");
-    expect(created).toMatchObject({ exitCode: 3, output: { action: "pair", kind: "send" } });
-    const handle = text(created.output, "handle");
-    service.approved = true;
+  it("creates a link-only send with three opens by default", async () => {
+    const { recipientUrl } = await createSend();
+    const handoff = readFileSync(join(project, "handoff.txt"), "utf8");
+    expect(handoff).not.toMatch(/Second key/u);
+    expect(handoff).toMatch(/^The recipient link alone opens the secret\./mu);
+    expect(handoff).toMatch(/^Management link: https:\/\/kryptex\.example\/m#/mu);
+    for (const output of printed) {
+      expect(output).not.toContain(SECRET);
+      expect(output).not.toContain("/m#");
+    }
+    expect(await openSend(recipientUrl, null)).toEqual({ factorMode: 0, maxRetrievals: 3, payload: SENT_PAYLOAD });
+  });
 
-    const handed = await kryptex("wait", handle);
-    expect(handed).toMatchObject({ exitCode: 3, output: { action: "hand_over_recipient_link", handle, handoffFile: "handoff.txt", state: "created" } });
-    expect(await kryptex("wait", handle)).toMatchObject({ exitCode: 0, output: { state: "created" } });
-
+  it("creates a send whose second key exists only in the hand-off file with --second-key", async () => {
+    const { recipientUrl } = await createSend("--second-key", "--max-retrievals", "1");
     const handoff = readFileSync(join(project, "handoff.txt"), "utf8");
     const secondKey = /^Second key: (.+)$/mu.exec(handoff)?.[1] ?? "";
+    expect(secondKey).not.toBe("");
     expect(handoff).toMatch(/^Management link: https:\/\/kryptex\.example\/m#/mu);
     for (const output of printed) {
       expect(output).not.toContain(SECRET);
       expect(output).not.toContain(secondKey);
     }
+    expect(await openSend(recipientUrl, secondKey)).toEqual({ factorMode: 2, maxRetrievals: 1, payload: SENT_PAYLOAD });
+  });
 
-    const recipientUrl = text(handed.output, "recipientUrl");
-    const bundle = decodeBundle(recipientUrl.slice(recipientUrl.indexOf("#") + 1));
-    if (bundle.kind !== 1) throw new Error("not a recipient link");
-    expect(bundle.factorMode).toBe(2);
-    const keys = await deriveSendRecipientKeys(bundle.sendSeed, 2, await deriveRandomFactor(decodeRandomFactor(secondKey)));
-    const stored = service.sends.get(encodeBase64Url(keys.locator));
-    if (stored === undefined) throw new Error("send not stored under the recipient locator");
-    expect(parseKxe1Header(stored.envelope).maxRetrievals).toBe(1);
-    const opened = await decryptSendEnvelope(stored.envelope, keys.contentKey, 2, stored.serverExpiresAt, service.seconds);
-    expect(opened.payload).toEqual({ fields: [{ label: "API_KEY", type: "secret", value: SECRET }, { label: "REGION", type: "secret", value: "eu" }], kind: "fields" });
+  it("finishes a send recorded by an earlier CLI with its second key", async () => {
+    writeFileSync(join(project, ".env"), `API_KEY=${SECRET}\nREGION=eu\n`);
+    const handle = text((await kryptex(...SEND_ARGS)).output, "handle");
+    const withoutProtection = (record: Record<string, unknown>) => Object.fromEntries(Object.entries(record).filter(([key]) => key !== "protection"));
+    rewriteRecord(handle, withoutProtection);
+    // A foreign file blocks the hand-off, so the record stops in `handoff`, where the earlier CLI stored the second key too.
+    writeFileSync(join(project, "handoff.txt"), "foreign");
+    service.approved = true;
+    expect(await kryptex("wait", handle)).toMatchObject({ exitCode: 1, output: { error: "handoff_failed", handle } });
+    const stopped = readFileSync(recordPath(handle), "utf8");
+    expect(JSON.parse(stopped)).toMatchObject({ phase: { name: "handoff" } });
+    expect(stopped).toMatch(/"secondKey":"[A-Za-z0-9_-]{22}"/u);
+    rewriteRecord(handle, withoutProtection);
+
+    rmSync(join(project, "handoff.txt"));
+    const handed = await kryptex("wait", handle);
+    expect(handed).toMatchObject({ exitCode: 3, output: { action: "hand_over_recipient_link", handle } });
+    const secondKey = /^Second key: (.+)$/mu.exec(readFileSync(join(project, "handoff.txt"), "utf8"))?.[1] ?? null;
+    expect(await openSend(text(handed.output, "recipientUrl"), secondKey)).toEqual({ factorMode: 2, maxRetrievals: 3, payload: SENT_PAYLOAD });
+  });
+
+  it.each([
+    ["link-only", "a second key", (send: Record<string, unknown>) => ({ ...send, secondKey: encodeBase64Url(randomBytes(16)) })],
+    ["second-key", "no second key", (send: Record<string, unknown>) => ({ ...send, secondKey: null })]
+  ])("refuses a %s send whose stored attempt has %s", async (protection, _description, change) => {
+    writeFileSync(join(project, ".env"), `API_KEY=${SECRET}\nREGION=eu\n`);
+    const handle = text((await kryptex(...SEND_ARGS)).output, "handle");
+    writeFileSync(join(project, "handoff.txt"), "foreign");
+    service.approved = true;
+    expect(await kryptex("wait", handle)).toMatchObject({ exitCode: 1, output: { error: "handoff_failed" } });
+    rewriteRecord(handle, (record) => {
+      const phase = record["phase"];
+      if (typeof phase !== "object" || phase === null) throw new Error("no phase");
+      const send: unknown = Reflect.get(phase, "send");
+      if (typeof send !== "object" || send === null) throw new Error("no send");
+      return { ...record, phase: { name: "handoff", send: change({ ...send }) }, protection };
+    });
+    expect(await kryptex("wait", handle)).toMatchObject({ exitCode: 1, output: { error: "state_invalid", handle } });
   });
 
   it("refuses a hand-off file that already exists or Git would track", async () => {
