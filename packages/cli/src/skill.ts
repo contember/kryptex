@@ -21,9 +21,9 @@ Ask a person for secrets:
 7. Exit 0: the values are in the target. Tell the person which keys arrived. Do not read them.
 
 Send secrets to a person:
-1. \`kryptex send create --from-env-file .env --env-dialect <…> --key NAME --handoff-file <ignored path>\`.
+1. \`kryptex send create --from-env-file .env --env-dialect <…> --key NAME --handoff-file <ignored path>\`. By default the recipient link alone opens the secret, up to 3 times (\`--max-retrievals 1\` to \`10\`). Add \`--second-key\` when the person wants a second key that travels separately from the link.
 2. Handle pairing as above.
-3. Exit 3 with \`action: hand_over_recipient_link\`: give \`recipientUrl\` to the recipient. Tell the person that the second key and the management link are in \`handoffFile\` and that the second key must reach the recipient through a different channel. Do not read the file.
+3. Exit 3 with \`action: hand_over_recipient_link\`: give \`recipientUrl\` to the recipient. Without \`--second-key\` anyone holding the link can open the secret, so it must reach only that person. Tell the person that the management link is in \`handoffFile\`. With \`--second-key\`, tell them the second key is in that file too and must reach the recipient through a different channel. Do not read the file.
 
 On exit 1, report the error code and message; \`retryable: true\` means fix the cause and run \`wait\` again. \`quota_exhausted\` means this machine started 50 transfers in 24 hours; run \`wait\` later. Exit 2 means the command line was invalid and nothing was recorded. \`kryptex list\` shows operations; \`kryptex discard <handle>\` revokes and removes one. \`kryptex device status\` shows this machine's permission; \`kryptex device forget\` revokes it.
 `;

@@ -40,6 +40,7 @@ const USAGE = "Usage: kryptex request create | send create | wait <handle> | lis
 const TARGET_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 const DEFAULT_TTL: TtlSeconds = 604800;
 const DEFAULT_TIMEOUT_SECONDS = 90;
+const DEFAULT_MAX_RETRIEVALS = 3;
 const MAX_SPEC_BYTES = 65536;
 
 function utf8Length(value: string): number {
@@ -259,6 +260,7 @@ async function sendCreate(args: readonly string[], runtime: Runtime): Promise<Ou
     key: { multiple: true, type: "string" },
     "max-retrievals": { type: "string" },
     origin: { type: "string" },
+    "second-key": { type: "boolean" },
     ttl: { type: "string" }
   });
   const origin = parseOrigin(values.origin ?? runtime.environment["KRYPTEX_ORIGIN"]);
@@ -273,7 +275,7 @@ async function sendCreate(args: readonly string[], runtime: Runtime): Promise<Ou
     throw new UsageError("Every --key must match [A-Za-z_][A-Za-z0-9_]* and be at most 120 bytes.");
   }
   const ttl = parseTtl(values.ttl);
-  const maxRetrievals = parseIntegerOption(values["max-retrievals"], 1, 1, 10, "--max-retrievals must be 1 through 10.");
+  const maxRetrievals = parseIntegerOption(values["max-retrievals"], DEFAULT_MAX_RETRIEVALS, 1, 10, "--max-retrievals must be 1 through 10.");
   const deviceDays = parseDeviceDays(values["device-days"]);
   const root = projectRoot(runtime.cwd);
   const sourcePath = projectPath(root, runtime.cwd, values["from-env-file"]);
@@ -295,6 +297,7 @@ async function sendCreate(args: readonly string[], runtime: Runtime): Promise<Ou
     origin,
     phase: await nextAuthorization(context, { deviceDays, origin }),
     projectRoot: root,
+    protection: values["second-key"] === true ? "second-key" : "link-only",
     source: { dialect, keys, path: sourcePath },
     ttl,
     version: RECORD_VERSION

@@ -12,14 +12,14 @@ The CLI protects against **accidental** disclosure of secret values into the age
 
 Within that boundary the CLI guarantees:
 
-- Request answers, the pickup bundle, owner and decryption material, a send's second key, and its management link never appear on standard output or standard error.
+- Request answers, the pickup bundle, a request's owner and decryption material, a send's second key, and its management link never appear on standard output or standard error. The recipient link of a link-only send does appear, and opens the secret by itself; see below.
 - Every output is a fixed-shape JSON document built from an allowlist of fields. Errors are fixed codes with fixed messages. Exceptions, HTTP bodies, parsed state, payloads, and file contents are never printed.
 - The service receives only what protocol version 1 permits: derived capabilities, encrypted envelopes, and policy metadata. Local target names, file paths, and commands never leave the machine.
 
 What the agent does see, by design:
 
 - A **write link** (`/r#…`). It lets its holder read the form and submit the one winning answer, but not read any answer. A party holding the transcript can submit unwanted data first. The CLI's request protection is link-only, as in the web default, because a second key would travel through the same transcript. A successful pickup does not authenticate the writer.
-- A **recipient link** (`/s#…`) for a send. Sends always use the generated second key, and the second key is written only to a hand-off file for the person. The transcript alone cannot open the secret.
+- A **recipient link** (`/s#…`) for a send. By default a send is link-only, like the web's link-only protection, with 3 allowed opens: a party holding the transcript can open the secret while opens remain, and the recipient may still open it afterwards without noticing. The management link in the hand-off file shows every release. With `--second-key` the send uses a generated second key, written only to a hand-off file for the person, and the transcript alone cannot open the secret.
 - A **pairing link and code**. They let their holder approve this one pairing, which grants this CLI either a single creation permit or a device grant, and nothing else. A holder who approves first also receives the grant's management link; `kryptex device forget` revokes such a grant.
 
 ## Installation and service origin
@@ -60,10 +60,10 @@ Additional keys are rejected. The CLI generates protocol field IDs `field001`, `
 
 ```text
 kryptex send create --origin <url> --from-env-file <path> --env-dialect <expand|literal> --key <NAME> [--key <NAME> …]
-  --handoff-file <path> [--ttl <seconds>] [--max-retrievals <1-10>] [--device-days <1|7|30|90>]
+  --handoff-file <path> [--second-key] [--ttl <seconds>] [--max-retrievals <1-10>] [--device-days <1|7|30|90>]
 ```
 
-Reads each named key from the source dotenv file and builds one send-fields payload with `label` equal to the key name and `type` equal to `secret`. A key matches `[A-Za-z_][A-Za-z0-9_]*` and is at most 120 bytes, the protocol label limit. A missing key, a duplicate `--key`, or an empty value fails before any network call. In the `expand` dialect, variables resolve only from the same file, never from the process environment. The values are encrypted under a fresh second key. `--ttl` defaults to `604800` and `--max-retrievals` to `1`.
+Reads each named key from the source dotenv file and builds one send-fields payload with `label` equal to the key name and `type` equal to `secret`. A key matches `[A-Za-z_][A-Za-z0-9_]*` and is at most 120 bytes, the protocol label limit. A missing key, a duplicate `--key`, or an empty value fails before any network call. In the `expand` dialect, variables resolve only from the same file, never from the process environment. Without `--second-key` the send uses factor mode 0 (link-only); with it, factor mode 2 under a fresh second key. `--ttl` defaults to `604800` and `--max-retrievals` to `3`.
 
 The command writes the operation state and then proceeds as `request create` does: with a device grant it creates the send, otherwise it returns the pairing action. The values are read and encrypted when the operation creates the send, not at this point, so the source file must still hold them then.
 
@@ -174,11 +174,13 @@ pairing → minting → creating → handoff → created
 | --- | --- | --- |
 | `pairing` | As for requests. | As for requests. |
 | `minting` | Request ID. | As for requests. |
-| `creating` | Permit, `S`, `M`, second key, envelope, attempt ID, `settleNotAfter`, `clientNotAfter`. | Written before the create POST. The source values are read and encrypted when entering this state and then exist only inside the envelope. Reconciliation uses send status with the management capability, as for requests. |
-| `handoff` | `S`, `M`, second key, `serverExpiresAt`. | Writes the hand-off file, then moves to `created`. A write failure keeps this state for a retry. |
+| `creating` | Permit, `S`, `M`, second key (with `--second-key`), envelope, attempt ID, `settleNotAfter`, `clientNotAfter`. | Written before the create POST. The source values are read and encrypted when entering this state and then exist only inside the envelope. Reconciliation uses send status with the management capability, as for requests. |
+| `handoff` | `S`, `M`, second key (with `--second-key`), `serverExpiresAt`. | Writes the hand-off file, then moves to `created`. A write failure keeps this state for a retry. |
 | `created` | Recipient link only. | Returns `hand_over_recipient_link` with exit 3 the first time and exit 0 after that. |
 
-The hand-off file is created exclusively and must not already exist. It contains the second key, the management link, and fixed instructions: send the second key through a channel other than the recipient link, and keep the management link to check releases or revoke. The recipient link is reported only after the hand-off file is synced, so that the agent never hands over a link whose key does not exist anywhere.
+The hand-off file is created exclusively and must not already exist. It contains the management link and the instruction to keep it to check releases, shorten the expiry, or revoke. With `--second-key` it also contains the second key and the instruction to send it through a channel other than the recipient link; without it, a note that the recipient link alone opens the secret. The recipient link is reported only after the hand-off file is synced, so that the agent never hands over a link whose management link, or key, does not exist anywhere.
+
+A send record written before link-only sends existed has no protection field and is finished with its second key.
 
 ## Output targets
 
@@ -287,9 +289,9 @@ Ask a person for secrets:
 7. Exit 0: the values are in the target. Tell the person which keys arrived. Do not read them.
 
 Send secrets to a person:
-1. `kryptex send create --from-env-file .env --env-dialect <…> --key NAME --handoff-file <ignored path>`.
+1. `kryptex send create --from-env-file .env --env-dialect <…> --key NAME --handoff-file <ignored path>`. By default the recipient link alone opens the secret, up to 3 times (`--max-retrievals 1` to `10`). Add `--second-key` when the person wants a second key that travels separately from the link.
 2. Handle pairing as above.
-3. Exit 3 with `action: hand_over_recipient_link`: give `recipientUrl` to the recipient. Tell the person that the second key and the management link are in `handoffFile` and that the second key must reach the recipient through a different channel. Do not read the file.
+3. Exit 3 with `action: hand_over_recipient_link`: give `recipientUrl` to the recipient. Without `--second-key` anyone holding the link can open the secret, so it must reach only that person. Tell the person that the management link is in `handoffFile`. With `--second-key`, tell them the second key is in that file too and must reach the recipient through a different channel. Do not read the file.
 
 On exit 1, report the error code and message; `retryable: true` means fix the cause and run `wait` again. `quota_exhausted` means this machine started 50 transfers in 24 hours; run `wait` later. Exit 2 means the command line was invalid and nothing was recorded. `kryptex list` shows operations; `kryptex discard <handle>` revokes and removes one. `kryptex device status` shows this machine's permission; `kryptex device forget` revokes it.
 ```

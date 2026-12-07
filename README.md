@@ -22,7 +22,7 @@ The detailed state and retry rules are in [product flows](docs/spec/product-flow
 
 ## CLI for AI agents
 
-The `kryptex` CLI lets an AI coding agent request secrets from a person, or send secrets to one, without the values entering the agent's transcript. Answers are written to an ignored dotenv file or passed to a command. The CLI obtains creation permits by browser pairing. See the [CLI specification](docs/spec/cli-v1.md).
+The `kryptex` CLI lets an AI coding agent request secrets from a person, or send secrets to one, without the values entering the agent's transcript. Answers are written to an ignored dotenv file or passed to a command. A send is link-only by default and can be opened 3 times (`--max-retrievals 1` to `10`); `--second-key` adds a second key that the person delivers through a separate channel, and the hand-off file keeps the management link in either case. The CLI obtains creation permits by browser pairing. See the [CLI specification](docs/spec/cli-v1.md).
 
 ## Development
 
