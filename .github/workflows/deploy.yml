@@ -119,7 +119,7 @@ jobs:
           echo "date=${date}" >> "${GITHUB_OUTPUT}"
 
       - name: Record the deploy
-        uses: contember/hajnej-record-deploy@5e8e3806b8661f54e82ed2bafe9c2aca1d6b680c
+        uses: contember/hajnej-record-deploy@85afe48bf48d20b5105b370233f7a17b098eca5c
         with:
           url: ${{ secrets.HAJNEJ_DEPLOY_URL }}
           key: ${{ secrets.HAJNEJ_DEPLOY_KEY }}
