@@ -10,10 +10,12 @@ Verification and deployment are separate workflows.
 2. Enter the protected `production` GitHub Environment.
 3. Validate all production variables and secrets.
 4. Build the web assets with the production Turnstile sitekey.
-5. Create the private R2 bucket if it is absent.
-6. Reconcile and verify the candidate-object lifecycle rule and bucket privacy.
-7. Deploy the Worker with Wrangler strict mode.
-8. Run read-only and non-consuming HTTP smoke checks.
+5. Open a short-lived Cloudflare API session through GitHub OIDC.
+6. Deploy the Worker with Wrangler strict mode.
+7. Run read-only and non-consuming HTTP smoke checks.
+
+The workflow does not create the R2 bucket or touch its settings. The bucket, its lifecycle rule and its privacy are set
+by hand: see [R2 candidate lifecycle backstop](./r2-lifecycle.md).
 
 The pipeline does not perform an automatic rollback. A failed post-deploy smoke check leaves the new version visible and marks the workflow failed. Inspect the failure before rolling forward or using Cloudflare's version rollback controls.
 
@@ -37,6 +39,7 @@ Configure these environment variables:
 | Variable | Required value |
 | --- | --- |
 | `CLOUDFLARE_ACCOUNT_ID` | Account that owns the Worker and R2 bucket |
+| `CLOUDFLARE_BROKER_URL` | Origin of the Cloudflare API broker that issues the deploy's session |
 | `KRYPTEX_ORIGIN` | Exact HTTPS browser origin, without a path or trailing slash |
 | `TURNSTILE_EXPECTED_HOSTNAME` | Hostname from `KRYPTEX_ORIGIN` |
 | `VITE_TURNSTILE_SITE_KEY` | Real Turnstile sitekey for that hostname |
@@ -47,13 +50,19 @@ Configure these environment secrets:
 
 | Secret | Purpose |
 | --- | --- |
-| `CLOUDFLARE_API_TOKEN` | CI authentication |
 | `CAPABILITY_HMAC_KEYRING` | JSON object of capability HMAC keys |
 | `PERMIT_ISSUANCE_KEYRING` | JSON object of permit-issuance keys |
 | `RATE_LIMIT_KEY` | Keyed locator-hash secret |
 | `TURNSTILE_SECRET_KEY` | Real Turnstile secret |
 
-The API token needs permission to deploy Workers and read and write R2 configuration in the selected account. Limit it to this account. Do not use a global API key.
+## Cloudflare access
+
+The deploy job holds no Cloudflare credential. [`contember/wrangler-oidc-session`](https://github.com/contember/wrangler-oidc-session)
+exchanges the job's GitHub OIDC token for a ten-minute session with the broker at `CLOUDFLARE_BROKER_URL`, which
+decides what the session may do, and points Wrangler at it. Only the deploy job has `id-token: write`. The broker must
+know the application `kryptex@production` and trust this repository in the `production` environment. A release tag
+names a new ref each time, so the environment's deployment rule (only `v*` tags) is what limits which refs can deploy.
+Wrangler stays on the release range the broker supports and is upgraded together with it.
 
 The three cryptographic key purposes must use independent random 32-byte values encoded as canonical unpadded base64url. Keyring values are JSON objects. For example:
 
@@ -75,11 +84,9 @@ This boundary is deliberate. Pointing a production hostname at a Worker can repl
 
 The workflow owns these resources and values:
 
-- Worker code, assets, bindings, variables, and required secrets declared by `packages/worker/wrangler.jsonc` plus the production command-line overrides;
-- the `kryptex-ciphertext` R2 bucket when it is absent; and
-- the exact `kryptex-v1-candidate-backstop` lifecycle rule.
+- Worker code, assets, bindings, variables, and required secrets declared by `packages/worker/wrangler.jsonc` plus the production command-line overrides.
 
-The R2 reconciler preserves unrelated lifecycle rules. It refuses to deploy if another enabled delete rule overlaps `v1/candidates/`, if `r2.dev` access is enabled, or if the bucket has a custom domain. It does not silently remove public access or conflicting rules.
+It does not own the `kryptex-ciphertext` bucket, its lifecycle rule or its public access; [R2 candidate lifecycle backstop](./r2-lifecycle.md) says how to set and read them.
 
 Wrangler runs with `--strict`. Conflicting remote Worker configuration therefore stops deployment instead of being overwritten silently. Secrets from the secrets file are additive; removing an obsolete secret requires a separate deliberate operation.
 

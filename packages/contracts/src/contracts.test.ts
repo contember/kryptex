@@ -152,11 +152,14 @@ describe("resource lifetimes", () => {
   });
 
   test("keeps the R2 orphan backstop above the longest lifetime", () => {
-    const policy = readFileSync(fileURLToPath(new URL("../../../tools/infrastructure/r2-policy.ts", import.meta.url)), "utf8");
-    const expireDays = Number(/export const CANDIDATE_MAX_AGE_DAYS = (\d+);/u.exec(policy)?.[1]);
+    // The rule is set by hand; its documented value is the one operators apply, so a lifetime change must raise it here.
+    const lifecycle = readFileSync(fileURLToPath(new URL("../../../docs/reference/r2-lifecycle.md", import.meta.url)), "utf8");
+    const expireDays = Number(/^\| `kryptex-v1-candidate-backstop` \| `v1\/candidates\/` \| (\d+) days \|$/mu.exec(lifecycle)?.[1]);
+    const commandDays = [...lifecycle.matchAll(/^npx wrangler r2 bucket lifecycle add kryptex-ciphertext kryptex-v1-candidate-backstop v1\/candidates\/ --expire-days (\d+)$/gmu)].map((match) => Number(match[1]));
     const maximumTtlDays = Math.max(...ALLOWED_TTL_SECONDS) / 86_400;
     // Committed ciphertext keeps its v1/candidates/ key, so a shorter rule would delete live objects.
     expect(expireDays).toBeGreaterThan(maximumTtlDays);
-    expect(policy).toContain("CANDIDATE_MAX_AGE_SECONDS = CANDIDATE_MAX_AGE_DAYS * 24 * 60 * 60");
+    expect(commandDays.length).toBeGreaterThan(0);
+    for (const days of commandDays) expect(days).toBe(expireDays);
   });
 });

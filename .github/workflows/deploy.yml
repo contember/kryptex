@@ -22,6 +22,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: production
+    # Only this job may ask GitHub for an OIDC token, which opens the deploy's Cloudflare API broker session.
+    permissions:
+      contents: read
+      id-token: write
     env:
       CAPABILITY_ACTIVE_KEY_ID: ${{ vars.CAPABILITY_ACTIVE_KEY_ID }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -33,6 +37,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -53,20 +59,18 @@ jobs:
       - name: Build production artifacts
         run: bun run build
 
-      - name: Reconcile private R2 storage
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: bun run infra:r2:reconcile
-
-      - name: Verify private R2 storage
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: bun run infra:predeploy:verify
+      # The session lives ten minutes, so it opens right before Wrangler. It exports CLOUDFLARE_API_TOKEN (the session,
+      # not a Cloudflare token) and CLOUDFLARE_API_BASE_URL; the job holds no Cloudflare credential.
+      - name: Open the Cloudflare API session
+        uses: contember/wrangler-oidc-session@808b14ae9e16d39382e535ae63b925dc63446b43 # v1.0.0
+        with:
+          broker-url: ${{ vars.CLOUDFLARE_BROKER_URL }}
+          application: kryptex@production
+          account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
 
       - name: Deploy Worker
         env:
           CAPABILITY_HMAC_KEYRING: ${{ secrets.CAPABILITY_HMAC_KEYRING }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PERMIT_ISSUANCE_KEYRING: ${{ secrets.PERMIT_ISSUANCE_KEYRING }}
           RATE_LIMIT_KEY: ${{ secrets.RATE_LIMIT_KEY }}
           TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}

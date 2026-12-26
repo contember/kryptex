@@ -19,9 +19,6 @@
     "install:vectors": "bun install --cwd tools/vectors --frozen-lockfile",
     "deploy:smoke": "bun tools/infrastructure/smoke.ts",
     "deploy:validate": "bun tools/infrastructure/validate-deploy-env.ts",
-    "infra:predeploy:verify": "bun tools/infrastructure/r2.ts verify",
-    "infra:r2:reconcile": "bun tools/infrastructure/r2.ts reconcile",
-    "infra:r2:verify": "bun tools/infrastructure/r2.ts verify",
     "lint": "eslint .",
     "test": "vitest run",
     "typecheck": "tsc -b && tsc -p tsconfig.eslint.json && tsc -p packages/worker/tsconfig.test.json",
@@ -40,6 +37,6 @@
     "typescript-eslint": "8.67.0",
     "vite": "8.2.2",
     "vitest": "4.1.11",
-    "wrangler": "4.124.0"
+    "wrangler": "4.176.0"
   }
 }
