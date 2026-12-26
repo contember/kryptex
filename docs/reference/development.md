@@ -110,9 +110,7 @@ Production deployment runs only through the repository's GitHub Actions workflow
 - the exact production `EXPECTED_ORIGIN` and `TURNSTILE_EXPECTED_HOSTNAME`;
 - independently generated production capability, permit-issuance, and rate-limit secrets;
 - an issuance-key rotation policy that retains prior keys for at least 30 minutes;
-- the private `kryptex-ciphertext` R2 bucket with public development URLs and custom domains disabled;
-- the 31-day `v1/candidates/` lifecycle backstop; and
-- Cloudflare account and API-token credentials; and
+- the Cloudflare account id and the Cloudflare API broker origin; and
 - a Worker URL or a separately configured Worker custom domain that exactly matches the expected origin.
 
-The complete environment contract and pipeline behavior are documented in [Production deployment](./deployment.md). The lifecycle reconciliation and privacy checks are documented in [R2 candidate lifecycle backstop](./r2-lifecycle.md). Durable Object alarms delete active or terminal ciphertext earlier; the lifecycle rule only removes orphaned candidates.
+The private `kryptex-ciphertext` R2 bucket, its 31-day `v1/candidates/` lifecycle backstop and its disabled public access are set by hand, outside the workflow. The complete environment contract and pipeline behavior are documented in [Production deployment](./deployment.md); how to set and read the bucket's rule and access is in [R2 candidate lifecycle backstop](./r2-lifecycle.md). Durable Object alarms delete active or terminal ciphertext earlier; the lifecycle rule only removes orphaned candidates.
