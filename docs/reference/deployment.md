@@ -60,7 +60,9 @@ Configure these environment secrets:
 The deploy job holds no Cloudflare credential. [`contember/wrangler-oidc-session`](https://github.com/contember/wrangler-oidc-session)
 exchanges the job's GitHub OIDC token for a ten-minute session with the broker at `CLOUDFLARE_BROKER_URL`, which
 decides what the session may do, and points Wrangler at it. Only the deploy job has `id-token: write`. The broker must
-know the application `kryptex@production` and trust this repository's deploy workflow on the ref that runs it.
+know the application `kryptex@production` and trust this repository in the `production` environment. A release tag
+names a new ref each time, so the environment's deployment rule (only `v*` tags) is what limits which refs can deploy.
+Wrangler stays on the release range the broker supports and is upgraded together with it.
 
 The three cryptographic key purposes must use independent random 32-byte values encoded as canonical unpadded base64url. Keyring values are JSON objects. For example:
 

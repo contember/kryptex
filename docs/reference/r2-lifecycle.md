@@ -18,11 +18,21 @@ Cloudflare manages lifecycle rules as bucket-level configuration. The Worker `wr
 
 The deploy workflow does not read or change the bucket's settings, and it holds no R2 credential. An operator with
 R2 access to the account sets the rule once, and changes it in the same change that raises the maximum lifetime. The
-table above is the value to apply; a contracts test fails if it drops to the maximum lifetime or below.
+table above is the value to apply; a contracts test fails if it drops to the maximum lifetime or below, or if a command
+below names another value.
 
-Set the rule:
+Create the bucket before the first deploy, then set the rule:
 
 ```sh
+npx wrangler r2 bucket create kryptex-ciphertext
+npx wrangler r2 bucket lifecycle add kryptex-ciphertext kryptex-v1-candidate-backstop v1/candidates/ --expire-days 31
+```
+
+To change the expiration, remove the rule before adding it again: `add` appends to the rule list without checking
+for an existing rule of the same name.
+
+```sh
+npx wrangler r2 bucket lifecycle remove kryptex-ciphertext --name kryptex-v1-candidate-backstop
 npx wrangler r2 bucket lifecycle add kryptex-ciphertext kryptex-v1-candidate-backstop v1/candidates/ --expire-days 31
 ```
 
@@ -34,8 +44,8 @@ npx wrangler r2 bucket dev-url get kryptex-ciphertext      # the r2.dev URL is d
 npx wrangler r2 bucket domain list kryptex-ciphertext      # no custom domain
 ```
 
-No other enabled delete rule may cover `v1/candidates/` or a prefix of it with a shorter expiration, because committed
-ciphertext lives under that prefix. These reads are not part of the deploy, so a change made outside this repository
+No other enabled delete rule may have a prefix that contains, or is contained by, `v1/candidates/`, whatever its
+condition, because committed ciphertext lives under that prefix. These reads are not part of the deploy, so a change made outside this repository
 shows only when someone reads them: read them after any change to the bucket's settings, and on a regular schedule.
 
 Cloudflare notes that lifecycle deletion usually occurs within 24 hours after an object reaches its expiration threshold. The rule therefore must not be used for authorization, protocol expiry, or timely ciphertext deletion.
