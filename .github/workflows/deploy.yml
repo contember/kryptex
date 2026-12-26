@@ -64,7 +64,8 @@ jobs:
       - name: Open the Cloudflare API session
         uses: contember/wrangler-oidc-session@808b14ae9e16d39382e535ae63b925dc63446b43 # v1.0.0
         with:
-          broker-url: ${{ vars.CLOUDFLARE_BROKER_URL }}
+          # A secret, not a variable: Actions masks it in this public repository's logs.
+          broker-url: ${{ secrets.CLOUDFLARE_BROKER_URL }}
           application: kryptex@production
           account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
 

@@ -39,7 +39,6 @@ Configure these environment variables:
 | Variable | Required value |
 | --- | --- |
 | `CLOUDFLARE_ACCOUNT_ID` | Account that owns the Worker and R2 bucket |
-| `CLOUDFLARE_BROKER_URL` | Origin of the Cloudflare API broker that issues the deploy's session |
 | `KRYPTEX_ORIGIN` | Exact HTTPS browser origin, without a path or trailing slash |
 | `TURNSTILE_EXPECTED_HOSTNAME` | Hostname from `KRYPTEX_ORIGIN` |
 | `VITE_TURNSTILE_SITE_KEY` | Real Turnstile sitekey for that hostname |
@@ -54,6 +53,7 @@ Configure these environment secrets:
 | `PERMIT_ISSUANCE_KEYRING` | JSON object of permit-issuance keys |
 | `RATE_LIMIT_KEY` | Keyed locator-hash secret |
 | `TURNSTILE_SECRET_KEY` | Real Turnstile secret |
+| `CLOUDFLARE_BROKER_URL` | Origin of the Cloudflare API broker that issues the deploy's session; a secret so that the public Actions logs mask it |
 
 ## Cloudflare access
 
