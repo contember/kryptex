@@ -11,7 +11,7 @@ Verification and deployment are separate workflows.
 3. Validate all production variables and secrets.
 4. Build the web assets with the production Turnstile sitekey.
 5. Open a short-lived Cloudflare API session through GitHub OIDC.
-6. Deploy the Worker with Wrangler strict mode.
+6. Deploy the Worker with Wrangler.
 7. Run read-only and non-consuming HTTP smoke checks.
 
 The workflow does not create the R2 bucket or touch its settings. The bucket, its lifecycle rule and its privacy are set
@@ -90,7 +90,7 @@ The workflow owns these resources and values:
 
 It does not own the `kryptex-ciphertext` bucket, its lifecycle rule or its public access; [R2 candidate lifecycle backstop](./r2-lifecycle.md) says how to set and read them.
 
-Wrangler runs with `--strict`. Conflicting remote Worker configuration therefore stops deployment instead of being overwritten silently. Secrets from the secrets file are additive; removing an obsolete secret requires a separate deliberate operation.
+Wrangler runs without `--strict`, so a deploy overwrites a change made to the Worker in the Cloudflare dashboard or through the API, with only a warning in the log. Make every such change in `packages/worker/wrangler.jsonc`. Strict mode cannot be used with the broker: Cloudflare records a deploy through it as made by the API, not by Wrangler, and strict mode then refuses every later deploy. Secrets from the secrets file are additive; removing an obsolete secret requires a separate deliberate operation.
 
 ## Smoke checks
 

@@ -68,6 +68,8 @@ jobs:
           application: kryptex@production
           account-id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
 
+      # Not --strict: Cloudflare records a deploy through the broker as made by "api", and strict mode refuses every
+      # deploy that follows one.
       - name: Deploy Worker
         env:
           CAPABILITY_HMAC_KEYRING: ${{ secrets.CAPABILITY_HMAC_KEYRING }}
@@ -88,7 +90,6 @@ jobs:
             }' > "${secrets_file}"
           bunx wrangler deploy \
             --config packages/worker/wrangler.jsonc \
-            --strict \
             --secrets-file "${secrets_file}" \
             --var "CAPABILITY_ACTIVE_KEY_ID:${CAPABILITY_ACTIVE_KEY_ID}" \
             --var "EXPECTED_ORIGIN:${KRYPTEX_ORIGIN}" \
