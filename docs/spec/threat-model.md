@@ -72,6 +72,8 @@ The public key never reaches the service in clear. It is in the write link (vers
 - **Version 1** relies on X25519 alone. A large quantum computer would break it.
 - **Version 2** combines X25519 with ML-KEM-768 in X-Wing. The attacker must break both.
 
+A write link also decides what the writer can trust. A version 1 link vouches for the owner's key only: someone who holds the link and controls the service can change the title and labels the writer sees. The answer is still sealed to the owner. A version 2 link vouches for the whole form.
+
 What version 2 does not promise:
 
 - **The library is not audited.** `@hpke/hybridkem-x-wing` and its `mlkem` dependency have no independent security audit, and neither does any other JavaScript ML-KEM implementation we found. If only the ML-KEM part is wrong, X25519 still protects the answer as in version 1. An error in the code that combines the two is not covered by that argument; the published and independently generated vectors test that code.

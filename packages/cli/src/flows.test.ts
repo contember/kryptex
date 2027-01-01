@@ -73,6 +73,8 @@ interface StoredSend {
 }
 
 type Fault = "commit-then-lose-response" | "lose-response" | null;
+/** `spend-then-fail` plays a rollout in which a new Worker spends the permit and a resource object of the old version refuses the form. */
+type CreateFault = Fault | "spend-then-fail";
 
 interface StoredGrant {
   readonly expiresAt: number;
@@ -100,7 +102,9 @@ class FakeService implements NativeClient {
   rejectNextMint = false;
   rejectNextPermitStatus = false;
   permitUsed = false;
-  createFault: Fault = null;
+  createFault: CreateFault = null;
+  /** Time a create spends on the way, which can make its `settleNotAfter` too close. */
+  createDelaySeconds = 0;
   /** False plays a service that predates protocol version 2 and rejects its form before it spends the permit. */
   protocolV2 = true;
   pickupFault: Fault = null;
@@ -228,10 +232,17 @@ class FakeService implements NativeClient {
   }
 
   createRequest(input: RequestCreateRequest, permit?: string): Promise<CreateResourceResponse> {
+    this.clock += this.createDelaySeconds * 1_000;
+    this.createDelaySeconds = 0;
+    if (input.settleNotAfter < this.seconds + 15) return Promise.reject(new ApiFailure("invalid_request", false));
     if (!this.protocolV2 && parseKxe1Header(decodeBase64Url(input.envelope)).contentMode === 3) {
       return Promise.reject(new ApiFailure("invalid_request", false));
     }
     this.#consumePermit(permit);
+    if (this.createFault === "spend-then-fail") {
+      this.createFault = null;
+      return Promise.reject(new ApiFailure("internal_error", true));
+    }
     const serverExpiresAt = this.seconds + input.ttlSeconds;
     this.requests.set(input.locator, { envelope: decodeBase64Url(input.envelope), ownerToken: input.ownerToken, response: null, serverExpiresAt, state: "waiting" });
     if (this.createFault === "commit-then-lose-response") {
@@ -532,6 +543,27 @@ describe("request", () => {
     service.protocolV2 = true;
     const waiting = await kryptex("wait", handle);
     expect(waiting).toMatchObject({ exitCode: 3, output: { action: "hand_over_write_link" } });
+    await service.submit(text(waiting.output, "writeUrl"), answers);
+    expect(await kryptex("wait", handle)).toMatchObject({ exitCode: 0, output: { state: "delivered" } });
+  });
+
+  it("creates the request on a retry after a create arrived too late", async () => {
+    const handle = await createRequest(...EXPECT_SECRET);
+    service.approved = true;
+    service.createDelaySeconds = 50;
+    expect(await kryptex("wait", handle)).toMatchObject({ exitCode: 1, output: { error: "protocol_unsupported", retryable: true } });
+    expect(await kryptex("wait", handle)).toMatchObject({ exitCode: 3, output: { action: "hand_over_write_link" } });
+  });
+
+  it("recovers when the service spends the permit and then fails to store the request", async () => {
+    const handle = await createRequest(...EXPECT_SECRET);
+    service.approvalScope = "device";
+    service.approved = true;
+    service.createFault = "spend-then-fail";
+    const waiting = await kryptex("wait", handle);
+    expect(waiting).toMatchObject({ exitCode: 3, output: { action: "hand_over_write_link" } });
+    expect(service.requests.size).toBe(1);
+    expect([...service.grants.values()][0]?.minted).toBe(2);
     await service.submit(text(waiting.output, "writeUrl"), answers);
     expect(await kryptex("wait", handle)).toMatchObject({ exitCode: 0, output: { state: "delivered" } });
   });

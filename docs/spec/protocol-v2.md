@@ -55,10 +55,10 @@ Bundles keep the `KXB1` container, their kinds, and their body lengths. The vers
 
 | Kind | Meaning | Exact body | Length |
 | --- | --- | --- | --- |
-| 3 | request write | `R[16] \|\| W[32] \|\| factorMode[1] \|\| salt[16] \|\| recipientKeyDigest[32] \|\| serverExpiresAt[8]` | 105 |
+| 3 | request write | `R[16] \|\| W[32] \|\| factorMode[1] \|\| salt[16] \|\| schemaDigest[32] \|\| serverExpiresAt[8]` | 105 |
 | 4 | request pickup | `R[16] \|\| O[32] \|\| serverExpiresAt[8]` | 56 |
 
-`recipientKeyDigest` is `SHA-256(recipientPublicKey)`. Kinds 1 and 2 with version byte `2` are invalid.
+`schemaDigest` is the SHA-256 of the exact form payload, the same value as in the form envelope and in the answer. The form contains the recipient public key, so the link vouches for the key and for the text the writer sees. Version 1 links vouch for the key only. Kinds 1 and 2 with version byte `2` are invalid.
 
 ## Form envelope
 
@@ -70,7 +70,7 @@ The payload has the version 1 shape and rules with two differences: `kind` is `r
 {"fields":[{"help":"...","id":"a1b2c3d4","label":"...","required":true,"type":"secret"}],"kind":"request-schema-v2","recipientPublicKey":"<unpadded-base64url-1216-bytes>","title":"..."}
 ```
 
-After decryption the writer computes the SHA-256 of the public key in the form and compares it with `recipientKeyDigest` in the write link. A mismatch is fatal. The writer repeats the comparison when it seals the answer.
+After decryption the writer computes the SHA-256 of the form and compares it with `schemaDigest` in the write link. A mismatch is fatal. The writer repeats the comparison when it seals the answer.
 
 ## Answer envelope `KXR2`
 

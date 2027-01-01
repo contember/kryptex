@@ -2,6 +2,7 @@ import { REQUEST_SCHEMA_KIND, type RequestSchemaPayload } from "@kryptex/contrac
 import type { BundleKind, FactorMode, RequestVersion } from "@kryptex/contracts/protocol";
 import { decodeBase64Url, encodeBase64Url, equalBytes, readU16, readU64, requireLength, sha256, writeU16, writeU64 } from "./bytes.js";
 import { fail } from "./errors.js";
+import { encodePayload } from "./payloads.js";
 
 export interface SendRecipientBundle {
   readonly factorMode: FactorMode;
@@ -33,9 +34,9 @@ export interface RequestWriteBundleV1 extends RequestWriteBundleBase {
   readonly version: 1;
 }
 
-/** Carries the SHA-256 of the X-Wing public key; the 1216-byte key travels in the encrypted form. */
+/** Carries the SHA-256 of the form, which holds the 1216-byte X-Wing public key. */
 export interface RequestWriteBundleV2 extends RequestWriteBundleBase {
-  readonly recipientKeyDigest: Uint8Array<ArrayBuffer>;
+  readonly schemaDigest: Uint8Array<ArrayBuffer>;
   readonly version: 2;
 }
 
@@ -93,14 +94,14 @@ export function encodeBundle(bundle: KryptexBundle): string {
   } else if (bundle.kind === 3) {
     requireLength(bundle.requestLocator, 16, "invalid_bundle");
     requireLength(bundle.writeSeed, 32, "invalid_bundle");
-    const recipientKey = bundle.version === 1 ? bundle.recipientPublicKey : bundle.recipientKeyDigest;
-    requireLength(recipientKey, 32, "invalid_bundle");
+    const binding = bundle.version === 1 ? bundle.recipientPublicKey : bundle.schemaDigest;
+    requireLength(binding, 32, "invalid_bundle");
     validateSalt(bundle.factorMode, bundle.salt);
     output.set(bundle.requestLocator, 8);
     output.set(bundle.writeSeed, 24);
     output[56] = bundle.factorMode;
     output.set(bundle.salt, 57);
-    output.set(recipientKey, 73);
+    output.set(binding, 73);
     writeU64(output, 105, bundle.serverExpiresAt);
   } else {
     requireLength(bundle.requestLocator, 16, "invalid_bundle");
@@ -145,18 +146,18 @@ export function decodeBundle(encoded: string): KryptexBundle {
       serverExpiresAt: readU64(bytes, 105),
       writeSeed: bytes.slice(24, 56)
     };
-    const recipientKey = bytes.slice(73, 105);
-    return version === 1 ? { ...base, recipientPublicKey: recipientKey, version } : { ...base, recipientKeyDigest: recipientKey, version };
+    const binding = bytes.slice(73, 105);
+    return version === 1 ? { ...base, recipientPublicKey: binding, version } : { ...base, schemaDigest: binding, version };
   }
   return { kind: 4, ownerSeed: bytes.slice(24, 56), requestLocator: bytes.slice(8, 24), serverExpiresAt: readU64(bytes, 56), version };
 }
 
-/** Returns the recipient key of a form only when the write link vouches for it and both have the same version. */
+/** Returns the recipient key of a form only when the write link vouches for it: version 1 for the key, version 2 for the whole form. */
 export async function linkedRecipientKey(bundle: RequestWriteBundle, schema: RequestSchemaPayload): Promise<Uint8Array<ArrayBuffer>> {
   if (schema.kind !== REQUEST_SCHEMA_KIND[bundle.version]) fail("context_mismatch");
   const publicKey = decodeBase64Url(schema.recipientPublicKey);
   const matches = bundle.version === 1
     ? equalBytes(publicKey, bundle.recipientPublicKey)
-    : equalBytes(await sha256(publicKey), bundle.recipientKeyDigest);
+    : equalBytes(await sha256(encodePayload(schema)), bundle.schemaDigest);
   return matches ? publicKey : fail("context_mismatch");
 }

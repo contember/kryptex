@@ -122,7 +122,7 @@ Output shapes:
 
 A pending pairing reports the same `pair` output with exit 4. The pairing link carries no code: the person types `userCode` on the page. A waiting request repeats `writeUrl` with exit 4, so an agent that lost the first output can still hand the link over. `expiresAt` in `list` is `null` until the resource exists.
 
-`receipt` is the 64-digit display form of the `KXR1` receipt digest. Error codes are listed in [Errors](#errors).
+`receipt` is the 64-digit display form of the answer envelope's receipt digest (`KXR1` or `KXR2`). Error codes are listed in [Errors](#errors).
 
 ## Operation state
 
@@ -164,7 +164,7 @@ Before a completion record replaces a sensitive record, the output has been writ
 
 The CLI verifies a received answer against the locally stored request, not only against server behaviour. It requires the envelope to have the stored protocol version, its `clientNotAfter` and schema digest to equal the stored values, opens the envelope with the stored owner seed and locator, requires the embedded schema digest and public key to match, and maps answers by the stored protocol field IDs. Labels returned in the payload are never used for mapping.
 
-A request record without a protocol version was written by a CLI that predates version 2. It is a version 1 request, and the CLI finishes it as version 1.
+A CLI that predates version 2 records no protocol version. Once such a record holds a create attempt or a created request, that request is version 1, and the CLI finishes it as version 1. A record that has not reached an attempt yet creates a version 2 request.
 
 ### Send lifecycle
 
@@ -262,7 +262,7 @@ A zero exit code completes the operation. A non-zero exit code or a failure to s
 | `exec_failed` | yes | The command failed to start or exited with a non-zero code. |
 | `handoff_failed` | yes | The hand-off file could not be written. |
 | `state_invalid` | no | The state record is missing or failed strict parsing. |
-| `protocol_unsupported` | yes | The service rejected the version 2 form of a new request, so it predates protocol version 2. The permit is unspent and the operation stays in `creating` without an attempt. The CLI never falls back to version 1. |
+| `protocol_unsupported` | yes | The service answered `invalid_request` to a new request. Most likely it predates protocol version 2. A create that arrived after its settlement window gets the same answer, and the next `wait` then succeeds. The permit is unspent and the operation stays in `creating` without an attempt. The CLI never falls back to version 1. |
 | `internal` | no | An unexpected failure. No detail is printed. |
 
 ## Agent instructions

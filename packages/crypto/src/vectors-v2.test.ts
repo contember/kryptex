@@ -1,3 +1,4 @@
+import { Aes256Gcm, CipherSuite, HkdfSha256 } from "@hpke/core";
 import { XWing } from "@hpke/hybridkem-x-wing";
 import type { RequestResponsePayload, RequestSchemaPayload } from "@kryptex/contracts/payloads";
 import type { FactorMode } from "@kryptex/contracts/protocol";
@@ -32,6 +33,7 @@ import {
   type RequestWriteBundle
 } from "./index.js";
 import { encryptRequestSchemaEnvelopeWithTestNonce } from "./kxe1.js";
+import { encodePaddedPlaintext } from "./plaintext.js";
 
 const NOW = 1_800_000_000;
 
@@ -117,14 +119,14 @@ describe("version 2 request fixtures", () => {
     expect(encodeBase64Url(pair.publicKey)).toBe(fixtures.owner.recipientPublicKeyBase64url);
   });
 
-  test("round-trips every bundle and binds the key by its digest", () => {
+  test("round-trips every bundle and binds the form by its digest", () => {
     for (const fixture of fixtures.bundles) {
       const bundle = decodeBundle(fixture.base64url);
       expect(bundle, fixture.id).toMatchObject({ kind: fixture.kind, version: 2 });
       expect(encodeBundle(bundle), fixture.id).toBe(fixture.base64url);
       if (bundle.kind === 3) {
         if (bundle.version !== 2) throw new Error("wrong bundle version");
-        expect(hex(bundle.recipientKeyDigest)).toBe(fixtures.owner.recipientPublicKeyDigestHex);
+        expect(hex(bundle.schemaDigest)).toBe(fixtures.schemaDigestHex);
       }
     }
   });
@@ -152,14 +154,16 @@ describe("version 2 request fixtures", () => {
     expect(await receiptBase64Url(answerEnvelope)).toBe(fixtures.kxr2.receiptBase64url);
   });
 
-  test("seals answers that open, with a fresh encapsulation each time", async () => {
+  test("seals answers that open, with a fresh encapsulation in both halves each time", async () => {
     const payload = decodeRequestResponsePayload(utf8(fixtures.responseJcs));
     const options = { bundle: linkV2, expectedClientNotAfter: fixtures.clientNotAfter, payload, schemaDigest: fromHex(fixtures.schemaDigestHex) };
     const first = await sealRequestResponse(options);
     const second = await sealRequestResponse(options);
     expect(first).toHaveLength(5286);
     expect(parseResponseHeader(first).enc).toHaveLength(1120);
-    expect(parseResponseHeader(first).enc).not.toEqual(parseResponseHeader(second).enc);
+    for (const [start, end] of [[0, 1088], [1088, 1120]] as const) {
+      expect(parseResponseHeader(first).enc.slice(start, end), String(start)).not.toEqual(parseResponseHeader(second).enc.slice(start, end));
+    }
     expect((await openRequestResponse({ ...openOptions, envelope: first })).payload).toEqual(payload);
   });
 
@@ -172,7 +176,49 @@ describe("version 2 request fixtures", () => {
   });
 });
 
+/** Seals to the fixture owner without the checks of the production writer. */
+async function forgeAnswer(payload: RequestResponsePayload, schemaDigest: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
+  const suite = new CipherSuite({ aead: new Aes256Gcm(), kdf: new HkdfSha256(), kem: new XWing() });
+  const pair = await deriveRecipientKeyPair(2, openOptions.recipientSeed);
+  const sender = await suite.createSenderContext({
+    info: Uint8Array.from([...utf8("kryptex/v2/request/response"), ...openOptions.requestLocator, ...schemaDigest]),
+    recipientPublicKey: await suite.kem.deserializePublicKey(pair.publicKey)
+  });
+  const header = answerEnvelope.slice(0, 54 + 1120);
+  header.set(schemaDigest, 16);
+  header.set(new Uint8Array(sender.enc), 54);
+  const ciphertext = new Uint8Array(await sender.seal(encodePaddedPlaintext(encodePayload(payload)), header));
+  return Uint8Array.from([...header, ...ciphertext]);
+}
+
 describe("version 2 answer integrity", () => {
+  test("rejects an answer whose embedded form differs from the digest in its header", async () => {
+    const genuine = decodeRequestResponsePayload(utf8(fixtures.responseJcs));
+    const digest = fromHex(fixtures.schemaDigestHex);
+    expect((await openRequestResponse({ ...openOptions, envelope: await forgeAnswer(genuine, digest) })).payload).toEqual(genuine);
+    const relabelled = await forgeAnswer({ ...genuine, schema: { ...genuine.schema, title: "Another form" } }, digest);
+    await expect(openRequestResponse({ ...openOptions, envelope: relabelled })).rejects.toMatchObject({ code: "context_mismatch" });
+  });
+
+  test("rejects an answer whose form names the key of another owner", async () => {
+    const genuine = decodeRequestResponsePayload(utf8(fixtures.responseJcs));
+    const other = await deriveRecipientKeyPair(2, pattern(9, 32));
+    const schema: RequestSchemaPayload = { ...genuine.schema, recipientPublicKey: encodeBase64Url(other.publicKey) };
+    const envelope = await forgeAnswer({ ...genuine, schema }, await sha256(encodePayload(schema)));
+    await expect(openRequestResponse({ ...openOptions, envelope })).rejects.toMatchObject({ code: "context_mismatch" });
+  });
+
+  test("never seals to an ML-KEM key with a coefficient out of range", async () => {
+    const genuine = decodeRequestResponsePayload(utf8(fixtures.responseJcs));
+    const publicKey = decodeBase64Url(genuine.schema.recipientPublicKey);
+    // Two 12-bit coefficients of 4095; FIPS 203 allows at most 3328.
+    publicKey.set([0xff, 0xff, 0xff], 0);
+    const schema: RequestSchemaPayload = { ...genuine.schema, recipientPublicKey: encodeBase64Url(publicKey) };
+    const schemaDigest = await sha256(encodePayload(schema));
+    if (linkV2.version !== 2) throw new Error("wrong bundle version");
+    await expect(sealRequestResponse({ bundle: { ...linkV2, schemaDigest }, expectedClientNotAfter: fixtures.clientNotAfter, payload: { ...genuine, schema }, schemaDigest })).rejects.toMatchObject({ code: "crypto_failed" });
+  });
+
   test("rejects a change in the ML-KEM half, the X25519 half, the header, or the ciphertext", async () => {
     for (const offset of [16, 54, 54 + 1087, 54 + 1088, 54 + 1119, 54 + 1120, answerEnvelope.length - 1]) {
       await expect(openRequestResponse({ ...openOptions, envelope: flip(answerEnvelope, offset) }), String(offset)).rejects.toThrow();
@@ -209,16 +255,17 @@ describe("no downgrade between versions", () => {
     await expect(decryptSendEnvelope(formV2, schemaKey, 0, fixtures.serverExpiresAt, NOW)).rejects.toMatchObject({ code: "context_mismatch" });
   });
 
-  test("rejects a form whose key the write link does not vouch for", async () => {
+  test("rejects a form whose key or text the write link does not vouch for", async () => {
     const other = await deriveRecipientKeyPair(2, pattern(9, 32));
     const genuine = decodeRequestSchemaPayload(utf8(fixtures.schemaJcs));
-    const swapped: RequestSchemaPayload = { ...genuine, recipientPublicKey: encodeBase64Url(other.publicKey) };
-    const form = await encryptRequestSchemaEnvelope({ clientNotAfter: fixtures.clientNotAfter, factorMode: 0, payload: swapped, schemaKey });
-    await expect(decryptRequestSchemaEnvelope(form, schemaKey, linkV2, fixtures.serverExpiresAt, NOW)).rejects.toMatchObject({ code: "context_mismatch" });
+    for (const altered of [{ ...genuine, recipientPublicKey: encodeBase64Url(other.publicKey) }, { ...genuine, title: "Root password" }]) {
+      const form = await encryptRequestSchemaEnvelope({ clientNotAfter: fixtures.clientNotAfter, factorMode: 0, payload: altered, schemaKey });
+      await expect(decryptRequestSchemaEnvelope(form, schemaKey, linkV2, fixtures.serverExpiresAt, NOW), altered.title).rejects.toMatchObject({ code: "context_mismatch" });
 
-    const response: RequestResponsePayload = { ...decodeRequestResponsePayload(utf8(fixtures.responseJcs)), schema: swapped };
-    const schemaDigest = await sha256(encodePayload(swapped));
-    await expect(sealRequestResponse({ bundle: linkV2, expectedClientNotAfter: fixtures.clientNotAfter, payload: response, schemaDigest })).rejects.toMatchObject({ code: "context_mismatch" });
+      const response: RequestResponsePayload = { ...decodeRequestResponsePayload(utf8(fixtures.responseJcs)), schema: altered };
+      const schemaDigest = await sha256(encodePayload(altered));
+      await expect(sealRequestResponse({ bundle: linkV2, expectedClientNotAfter: fixtures.clientNotAfter, payload: response, schemaDigest }), altered.title).rejects.toMatchObject({ code: "context_mismatch" });
+    }
   });
 
   test("never seals a version 2 form for a version 1 link", async () => {

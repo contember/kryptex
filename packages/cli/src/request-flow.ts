@@ -18,8 +18,7 @@ import {
   parseKxe1Header,
   parseResponseHeader,
   randomBytes,
-  receiptDisplay,
-  sha256
+  receiptDisplay
 } from "@kryptex/crypto";
 import { checkDotenvTargets, upsertDotenv } from "./dotenv.js";
 import { CliError, type ErrorCode } from "./errors.js";
@@ -69,9 +68,6 @@ async function ownerToken(request: Pick<CreatedRequest, "ownerSeed" | "protocolV
 }
 
 export async function writeUrl(origin: string, request: CreatedRequest): Promise<string> {
-  const version = request.protocolVersion;
-  const owner = await deriveRequestOwnerKeys(version, decodeBase64Url(request.ownerSeed));
-  const { publicKey } = await deriveRecipientKeyPair(version, owner.recipientSeed);
   const common = {
     factorMode: 0,
     kind: 3,
@@ -80,10 +76,12 @@ export async function writeUrl(origin: string, request: CreatedRequest): Promise
     serverExpiresAt: request.serverExpiresAt,
     writeSeed: decodeBase64Url(request.writeSeed)
   } as const;
-  const bundle = encodeBundle(version === 1
-    ? { ...common, recipientPublicKey: publicKey, version }
-    : { ...common, recipientKeyDigest: await sha256(publicKey), version });
-  return `${origin}/r#${bundle}`;
+  if (request.protocolVersion === 2) {
+    return `${origin}/r#${encodeBundle({ ...common, schemaDigest: decodeBase64Url(request.schemaDigest), version: 2 })}`;
+  }
+  const owner = await deriveRequestOwnerKeys(1, decodeBase64Url(request.ownerSeed));
+  const { publicKey } = await deriveRecipientKeyPair(1, owner.recipientSeed);
+  return `${origin}/r#${encodeBundle({ ...common, recipientPublicKey: publicKey, version: 1 })}`;
 }
 
 async function waitingOutcome(record: RequestRecord, request: CreatedRequest, exitCode: 3 | 4): Promise<Outcome> {
@@ -294,7 +292,7 @@ export async function advanceRequest(context: FlowContext, initial: RequestRecor
             if (outcome !== null) return outcome;
             break;
           }
-          // An older service rejects the form of this version. The permit is unspent, so the operation waits for the service to be updated.
+          // A service without version 2 answers this, and so does one that finds `settleNotAfter` stale. Either way the permit is unspent and a retry builds a fresh attempt.
           const unsupported = error instanceof ApiFailure && error.code === "invalid_request";
           const transient = unsupported ? new CliError("protocol_unsupported") : transientError(error);
           if (transient.code === "unavailable") return failed(context, record, "unavailable");

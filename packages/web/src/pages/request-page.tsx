@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { REQUEST_SCHEMA_KIND, type RequestFieldType, type RequestSchemaField, type RequestSchemaPayload } from "@kryptex/contracts/payloads";
 import { CURRENT_REQUEST_VERSION, isTtlSeconds, type TtlSeconds } from "@kryptex/contracts/protocol";
 import type { RequestCreateRequest } from "@kryptex/contracts/api";
-import { deriveRecipientKeyPair, deriveRequestOwnerKeys, deriveRequestWriteKeys, encodeBase64Url, encryptRequestSchemaEnvelope, randomBytes, sha256 } from "@kryptex/crypto";
+import { deriveRecipientKeyPair, deriveRequestOwnerKeys, deriveRequestWriteKeys, encodeBase64Url, encryptRequestSchemaEnvelope, parseKxe1Header, randomBytes } from "@kryptex/crypto";
 import { ApiFailure, reconcileRequestCreation } from "@kryptex/client";
 import { useClient } from "../client-context";
 import { artifactUrl, createFactor, requestFieldId, type FactorMaterial } from "../crypto-flow";
@@ -13,7 +13,7 @@ import { validatePassphrase, validateRequestDraft } from "../validation";
 import { gatePath } from "../verification";
 
 interface DraftField { readonly help: string; readonly label: string; readonly required: boolean; readonly type: RequestFieldType; }
-interface PendingRequest { readonly factor: FactorMaterial; readonly locator: Uint8Array<ArrayBuffer>; readonly ownerSeed: Uint8Array<ArrayBuffer>; readonly recipientKeyDigest: Uint8Array<ArrayBuffer>; readonly request: RequestCreateRequest; readonly writeSeed: Uint8Array<ArrayBuffer>; }
+interface PendingRequest { readonly factor: FactorMaterial; readonly locator: Uint8Array<ArrayBuffer>; readonly ownerSeed: Uint8Array<ArrayBuffer>; readonly request: RequestCreateRequest; readonly schemaDigest: Uint8Array<ArrayBuffer>; readonly writeSeed: Uint8Array<ArrayBuffer>; }
 
 const PROTECTION_SUMMARY: Readonly<Record<Protection, string>> = {
   "link-only": "Anyone who has the write link can answer. Nothing else is needed.",
@@ -66,7 +66,7 @@ export function RequestPage() {
     const next = requestShareArtifacts({
       pickup: artifactUrl("/i", { kind: 4, ownerSeed: value.ownerSeed, requestLocator: value.locator, serverExpiresAt, version: CURRENT_REQUEST_VERSION }),
       secondKey: value.factor.secondKey,
-      write: artifactUrl("/r", { factorMode: value.factor.mode, kind: 3, recipientKeyDigest: value.recipientKeyDigest, requestLocator: value.locator, salt: value.factor.salt, serverExpiresAt, version: CURRENT_REQUEST_VERSION, writeSeed: value.writeSeed })
+      write: artifactUrl("/r", { factorMode: value.factor.mode, kind: 3, requestLocator: value.locator, salt: value.factor.salt, schemaDigest: value.schemaDigest, serverExpiresAt, version: CURRENT_REQUEST_VERSION, writeSeed: value.writeSeed })
     });
     setReconciling(false); setPending(null); setArtifacts(next); setExpiresAt(serverExpiresAt); setState("done");
   }
@@ -105,7 +105,7 @@ export function RequestPage() {
         attemptId: encodeBase64Url(randomBytes(16)), clientNotAfter, envelope: encodeBase64Url(envelope), locator: encodeBase64Url(locator),
         ownerToken: encodeBase64Url(ownerKeys.ownerToken), settleNotAfter, ttlSeconds: ttl, writeToken: encodeBase64Url(writeKeys.writeToken)
       };
-      const attempt: PendingRequest = { factor, locator, ownerSeed, recipientKeyDigest: await sha256(pair.publicKey), request, writeSeed };
+      const attempt: PendingRequest = { factor, locator, ownerSeed, request, schemaDigest: parseKxe1Header(envelope).schemaDigest, writeSeed };
       setPending(attempt);
       let serverExpiresAt: number;
       try { serverExpiresAt = (await client.createRequest(request)).serverExpiresAt; }

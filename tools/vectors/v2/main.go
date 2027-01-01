@@ -124,7 +124,6 @@ type owner struct {
 	OwnerTokenBase64url         string `json:"ownerTokenBase64url"`
 	RecipientPrivateKeyHex      string `json:"recipientPrivateKeyHex"`
 	RecipientPublicKeyBase64url string `json:"recipientPublicKeyBase64url"`
-	RecipientPublicKeyDigestHex string `json:"recipientPublicKeyDigestHex"`
 }
 
 type fixtures struct {
@@ -211,7 +210,6 @@ func derive(root string, existing []byte) fixtures {
 			OwnerTokenBase64url:         b64(expand(ownerPrk, "kryptex/v2/request/owner-token")),
 			RecipientPrivateKeyHex:      hex.EncodeToString(privateSeed),
 			RecipientPublicKeyBase64url: b64(public),
-			RecipientPublicKeyDigestHex: hex.EncodeToString(digest(public)),
 		},
 		SchemaJCS: string(schemaBytes), SchemaDigestHex: hex.EncodeToString(schemaDigest), ResponseJCS: string(responseBytes),
 	}
@@ -228,7 +226,7 @@ func derive(root string, existing []byte) fixtures {
 		if mode == 1 {
 			bundleSalt = salt
 		}
-		encoded := join([]byte{'K', 'X', 'B', '1', 3, 2}, u16(105), locator, writeSeed, []byte{byte(mode)}, bundleSalt, digest(public), u64(serverExpires))
+		encoded := join([]byte{'K', 'X', 'B', '1', 3, 2}, u16(105), locator, writeSeed, []byte{byte(mode)}, bundleSalt, schemaDigest, u64(serverExpires))
 		out.Bundles = append(out.Bundles, bundle{"request-write-" + name, 3, &mode, b64(encoded)})
 
 		nonce, padding := sequence(0x10*(mode+1), 12), 0xa0+mode

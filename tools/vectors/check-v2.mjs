@@ -197,11 +197,9 @@ async function checkRequest(request, factors) {
   const ownerPrk = await extract("kryptex/v2/request/owner-token", ownerSeed);
   const privateSeed = await expand(ownerPrk, "kryptex/v2/request/xwing-private-key");
   const publicKey = ml_kem768_x25519.keygen(privateSeed).publicKey;
-  const publicKeyDigest = await sha256(publicKey);
   equal(base64url(await expand(ownerPrk, "kryptex/v2/request/owner-token")), request.owner.ownerTokenBase64url);
   equal(hex(privateSeed), request.owner.recipientPrivateKeyHex);
   equal(base64url(publicKey), request.owner.recipientPublicKeyBase64url);
-  equal(hex(publicKeyDigest), request.owner.recipientPublicKeyDigestHex);
 
   const schema = JSON.parse(request.schemaJcs);
   const response = JSON.parse(request.responseJcs);
@@ -223,7 +221,7 @@ async function checkRequest(request, factors) {
     equal(base64url(await expand(prk, "kryptex/v2/request/write-token")), fixture.writeTokenBase64url);
 
     const salt = mode === 1 ? fromHex(request.passphraseSaltHex) : new Uint8Array(16);
-    const bundle = concatenate(ascii("KXB1"), Uint8Array.of(3, 2), integer(105, 2), locator, writeSeed, Uint8Array.of(mode), salt, publicKeyDigest, integer(request.serverExpiresAt, 8));
+    const bundle = concatenate(ascii("KXB1"), Uint8Array.of(3, 2), integer(105, 2), locator, writeSeed, Uint8Array.of(mode), salt, schemaDigest, integer(request.serverExpiresAt, 8));
     equal(request.bundles[mode].base64url, base64url(bundle));
     validateContainer("KXB1", bundle);
 
