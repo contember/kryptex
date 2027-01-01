@@ -2,7 +2,7 @@
 
 Status: frozen implementation specification for protocol version 1.
 
-This document defines the byte-level client protocol and the server state transitions for version 1. An incompatible change requires a new protocol version after this document is frozen.
+This document defines the byte-level client protocol and the server state transitions for version 1. An incompatible change requires a new protocol version after this document is frozen. [Version 2](./protocol-v2.md) changes how request answers are sealed; current clients create requests in version 2 and still open version 1.
 
 ## Constants and primitives
 

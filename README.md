@@ -18,7 +18,7 @@ Compromise of the served browser code can expose secrets used after that comprom
 - **Request:** define fixed fields, share the write-only, write-once `/r#…` link, optionally send a second key separately, and retain the `/i#…` pickup link.
 - **Consume:** retrieval and pickup require an explicit consuming action. Loading a page or making a `GET` request does not consume a release or write capability.
 
-The detailed state and retry rules are in [product flows](docs/spec/product-flows.md). The wire format is frozen in [protocol version 1](docs/spec/protocol-v1.md).
+The detailed state and retry rules are in [product flows](docs/spec/product-flows.md). The wire format is specified in [protocol version 1](docs/spec/protocol-v1.md) and, for answers to requests, [protocol version 2](docs/spec/protocol-v2.md). Version 2 seals answers with X25519 and ML-KEM-768 combined. It builds on a draft specification (X-Wing) and on a library without an independent audit; the [threat model](docs/spec/threat-model.md) says what that means.
 
 ## CLI for AI agents
 

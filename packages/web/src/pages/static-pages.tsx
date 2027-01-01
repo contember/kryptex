@@ -314,7 +314,7 @@ function TechnicalDescription() {
     <header className="tech-spec__head">
       <p className="eyebrow">Technical description</p>
       <h2>How a secret is encrypted, transferred, and stored</h2>
-      <p>The exact steps for protocol version 1, in the order they happen. All cryptography runs in the browser through WebCrypto, except Argon2id, which runs in WebAssembly. The byte-level format is frozen in the protocol specification in the source repository and is covered by checked-in test vectors.</p>
+      <p>The exact steps, in the order they happen. Sending uses protocol version 1. Requesting uses version 2, which changes only how answers are encrypted. All cryptography runs in the browser: mostly through WebCrypto, Argon2id in WebAssembly, and the key exchange for answers in JavaScript. The byte-level formats are in the protocol specifications in the source repository and are covered by checked-in test vectors.</p>
     </header>
 
     <InfoSection title="1. Key material is generated in the browser">
@@ -390,9 +390,12 @@ function TechnicalDescription() {
     <InfoSection title="Requesting a secret">
       <p>The request flow reverses the direction and adds public-key encryption so the person answering never needs a shared secret:</p>
       <ul>
-        <li>The owner&apos;s browser draws a 16-byte request locator and two 32-byte seeds. The owner seed derives the owner token and an <strong>X25519 key pair</strong>; the private key exists only in the owner&apos;s browser and is re-derived from the pickup link <code>/i#…</code>.</li>
-        <li>The form definition is encrypted as a <code>KXE1</code> envelope with AES-256-GCM under a key from the write seed and the factor. The write link <code>/r#…</code> carries the write seed, the factor mode, the salt, and the owner&apos;s public key.</li>
-        <li>The writer&apos;s browser decrypts the form, verifies its digest and public key, and encrypts the answers with <strong>HPKE</strong> (RFC 9180 base mode: DHKEM X25519, HKDF-SHA-256, AES-256-GCM) into a <code>KXR1</code> envelope bound to the request locator and form digest. The same bucket padding applies.</li>
+        <li>The owner&apos;s browser draws a 16-byte request locator and two 32-byte seeds. The owner seed derives the owner token and a <strong>hybrid key pair</strong> that combines X25519 with the post-quantum ML-KEM-768; the private key exists only in the owner&apos;s browser and is re-derived from the pickup link <code>/i#…</code>.</li>
+        <li>The form definition is encrypted as a <code>KXE1</code> envelope with AES-256-GCM under a key from the write seed and the factor. The write link <code>/r#…</code> carries the write seed, the factor mode, the salt, and the SHA-256 digest of the owner&apos;s public key. The key itself is in the encrypted form.</li>
+        <li>The writer&apos;s browser decrypts the form, verifies its digest and public key, and encrypts the answers with <strong>HPKE</strong> (RFC 9180 base mode: X-Wing, HKDF-SHA-256, AES-256-GCM) into a <code>KXR2</code> envelope bound to the request locator and form digest. The same bucket padding applies.</li>
+        <li><strong>X-Wing</strong> combines both algorithms, so reading an answer without the pickup link requires breaking X25519 and ML-KEM-768. This matters if someone stores an encrypted answer today and has a quantum computer later.</li>
+        <li>X-Wing is still a draft standard, and the library that implements it (<code>@hpke/hybridkem-x-wing</code>) has had no independent security audit. If only its ML-KEM part were wrong, X25519 would still protect the answer.</li>
+        <li>Requests created in protocol version 1 use X25519 alone. They still open until they expire. Older command-line clients can still create them.</li>
         <li>Submission is write-once and pickup is read-once; both are enforced by the same Durable Object transaction pattern. A receipt (SHA-256 over the stored response bytes) lets both sides compare what was submitted and what was picked up.</li>
       </ul>
     </InfoSection>

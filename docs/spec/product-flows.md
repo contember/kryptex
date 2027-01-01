@@ -117,7 +117,7 @@ An ambiguous create response enters the same **Reconciling creation** phase usin
 5. The browser HPKE-encrypts one canonical response and computes its receipt fingerprint before upload.
 6. After success, it compares the returned digest with the local digest and displays all digits.
 
-If submit loses its response, the page retains the exact `KXR1` bytes and shows **Outcome unknown**. It never retries automatically. The user may explicitly retry the identical envelope: a first accepted write cannot be overwritten, while a previously uncommitted write may succeed. Generic unavailable after retry remains ambiguous to the writer.
+If submit loses its response, the page retains the exact answer-envelope bytes and shows **Outcome unknown**. It never retries automatically. The user may explicitly retry the identical envelope: a first accepted write cannot be overwritten, while a previously uncommitted write may succeed. Generic unavailable after retry remains ambiguous to the writer.
 
 A holder of the write capability can submit unwanted data first, and the link-only default accepts that risk in exchange for a one-step hand-off. Split-key or passphrase protection reduces it. The writer already knows the plaintext entered; write-only describes service access after submission.
 

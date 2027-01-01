@@ -17,7 +17,7 @@ Verification and deployment are separate workflows.
 The workflow does not create the R2 bucket or touch its settings. The bucket, its lifecycle rule and its privacy are set
 by hand: see [R2 candidate lifecycle backstop](./r2-lifecycle.md).
 
-The pipeline does not perform an automatic rollback. A failed post-deploy smoke check leaves the new version visible and marks the workflow failed. Inspect the failure before rolling forward or using Cloudflare's version rollback controls.
+The pipeline does not perform an automatic rollback. A failed post-deploy smoke check leaves the new version visible and marks the workflow failed. Inspect the failure before rolling forward or using Cloudflare's version rollback controls. Rolling back to a release before [protocol version 2](../spec/protocol-v2.md) makes existing version 2 request links unusable in the web client, and new CLIs cannot create requests, until a release with version 2 is deployed again.
 
 ## Releasing
 

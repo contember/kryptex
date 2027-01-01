@@ -13,7 +13,7 @@ Kryptex is a capability-based, end-to-end encrypted secret transfer service.
 - Server authorization must compare HMAC capability tags with `crypto.subtle.verify`.
 - R2 buckets are private and must only be accessed through Worker bindings.
 - Do not add analytics, third-party scripts, remote fonts, service workers, HTML rendering, Markdown rendering, or automatic URL linking to crypto pages.
-- Do not implement new cryptographic constructions. Follow `docs/spec/protocol-v1.md` and its test vectors.
+- Do not implement new cryptographic constructions. Follow `docs/spec/protocol-v1.md` and `docs/spec/protocol-v2.md` and their test vectors.
 - A protocol change requires a new version. Never reinterpret an existing serialized value.
 
 ## Development

@@ -1,6 +1,6 @@
 # Protocol vector tooling
 
-This directory derives the static version 1 fixtures in `../../vectors/v1`.
+This directory derives the static fixtures in `../../vectors/v1` and `../../vectors/v2`.
 The tooling is deliberately separate from the Kryptex packages. It uses
 standards implementations instead of production Kryptex code.
 
@@ -10,9 +10,10 @@ standards implementations instead of production Kryptex code.
 - Node.js Web Crypto and `node:crypto` from Node.js 24.4.0
 - OpenSSL 3.5.3 (the Node.js crypto provider on the derivation host)
 - `@hpke/core` 1.9.0
-- `@hpke/common` 1.10.1 (locked transitive dependency)
+- `@hpke/common` 1.14.0 (pinned in the root `package.json`)
 - `hash-wasm` 4.12.0
 - `@noble/hashes` 2.3.0
+- `@noble/post-quantum` 0.8.2 (version 2 checker only, not shipped)
 - `canonicalize` 4.0.0
 
 The lockfile pins transitive npm dependencies. The checked-in fixtures are the
@@ -50,6 +51,38 @@ checking in megabytes of ciphertext.
 All fixture entropy is explicit. Sequential byte strings and deterministic
 padding patterns are test inputs only. They are intentionally unsuitable for
 real encryption.
+
+## Version 2
+
+`vectors/v2/request.json` is written by the Go program in `v2/`. It uses only the
+Go standard library (mainly `crypto/hpke` and `crypto/hkdf`) and
+`docs/spec/protocol-v2.md`, and no Kryptex code. It needs Go 1.26 or newer; the
+checked-in file was written with Go 1.26.12. From `v2/`:
+
+```sh
+go run .          # writes vectors/v2/request.json
+go run . -check   # derives everything again, opens the answer, compares the file
+```
+
+Encapsulation is randomized, so writing again produces a different `KXR2`
+fixture. `-check` keeps the checked-in envelope and opens it.
+
+`check-v2.mjs` runs as part of `bun run check` under Node.js and Bun and needs no
+Go. It is a second implementation: ML-KEM from `@noble/post-quantum`, X25519 from
+`node:crypto`, and its own X-Wing combiner and RFC 9180 key schedule. It:
+
+- reproduces every vector in `vectors/v2/upstream.json`;
+- rebuilds every key schedule, bundle, and form of `request.json` and opens the answer;
+- shows that the X25519 secret without the ML-KEM secret, and the ML-KEM secret
+  without the X25519 secret, do not open the answer.
+
+`upstream.json` holds published vectors. Each entry records its source URL and the
+SHA-256 of the file it was taken from:
+
+- all three cases from Appendix C of draft-connolly-cfrg-xwing-kem-11;
+- the base-mode case with `kem_id=25722`, `kdf_id=1`, and `aead_id=3` from
+  `test-vectors.json` of the HPKE post-quantum draft. That corpus has no X-Wing
+  case with AES-256-GCM.
 
 ## RFC 9180 provenance
 

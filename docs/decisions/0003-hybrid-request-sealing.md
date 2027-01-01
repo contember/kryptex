@@ -1,13 +1,13 @@
 # ADR 0003: Hybrid post-quantum sealing of request answers
 
-Status: proposed. Nothing is implemented. Facts about specifications and libraries were checked on 2027-01-01.
+Status: accepted on 2027-01-01. Facts about specifications and libraries were checked on that day. The byte-level format is in [protocol version 2](../spec/protocol-v2.md).
 
 ## TLDR
 
 - Only request answers (`KXR1`) use X25519. Sends use AES-256-GCM under a key from the link and need no change.
-- Proposal: protocol version 2 for requests, sealed with HPKE and **X-Wing** (X25519 + ML-KEM-768). To read an answer, an attacker must break both.
+- Decision: protocol version 2 for requests, sealed with HPKE and **X-Wing** (X25519 + ML-KEM-768). To read an answer, an attacker must break both.
 - Write links keep their 151 characters. They carry a fingerprint of the public key; the key itself travels in the encrypted form.
-- No JavaScript ML-KEM implementation has an independent security audit. This needs a decision, see [Library](#library).
+- No JavaScript ML-KEM implementation has an independent security audit. We accept that, see [Library](#library).
 - A new client never falls back to version 1. Requests that already exist stay readable until they expire.
 
 ## What is exposed today
@@ -56,7 +56,7 @@ The hybrid limits the damage. A defect confined to ML-KEM leaves X25519 in place
 
 The main script is 137.8 kB gzip today, so option A adds about 6 %.
 
-**Recommendation: A**, shipped with exact versions, including the transitive ones. Option B serves as a second implementation in the vector checker and is not shipped. `@hpke/core` had a critical nonce-reuse advisory ([CVE-2025-64767](https://github.com/dajiaji/hpke-js/security/advisories/GHSA-73g8-5h73-26h4)), fixed in 1.7.5; the repository uses 1.9.0.
+**Decision: A**, shipped with exact versions, including the transitive ones. Option B serves as a second implementation in the vector checker and is not shipped. `@hpke/core` had a critical nonce-reuse advisory ([CVE-2025-64767](https://github.com/dajiaji/hpke-js/security/advisories/GHSA-73g8-5h73-26h4)), fixed in 1.7.5; the repository uses 1.9.0.
 
 The Worker needs no ML-KEM. It only checks the size and header of an envelope.
 
@@ -95,7 +95,7 @@ The writer decrypts the form, hashes the public key inside it and compares the h
 
 - **Links and CLI:** a 1730-character link would be fragile in chat and when an agent repeats it. The fingerprint avoids that.
 - **QR:** the product has no QR codes. Links stay as short as today if they are added.
-- **Answers:** the form is repeated inside the answer, so the largest possible answer shrinks by 1579 bytes.
+- **Answers:** the form is repeated inside the answer, so the largest possible answer shrinks by 1582 bytes.
 - **Client limit:** the limit for binary responses is derived from the `KXR1` maximum and is 64 bytes too small for the largest `KXR2`. It must be raised.
 
 ## Versions side by side
@@ -121,7 +121,7 @@ The writer decrypts the form, hashes the public key inside it and compares the h
 
 - **Independent vectors:** the published X-Wing and HPKE vectors, plus complete version 2 fixtures written by a small Go program that uses only Go's standard library and the specification, not our code.
 - **Both halves needed:** knowing only the X25519 secret or only the ML-KEM secret does not open an answer.
-- **Compatibility:** every row of the table above, with the version 1 client code pinned at `v1.5.1`.
+- **Compatibility:** stored version 1 records and requests in the automated tests, and a manual run of the released `v1.5.1` CLI and service against the new ones before the merge.
 - **Downgrade:** a server that refuses version 2, swaps an answer for `KXR1`, or alters the form.
 - The version 1 vectors stay unchanged and keep passing.
 
@@ -130,7 +130,7 @@ The writer decrypts the form, hashes the public key inside it and compares the h
 - **Merge and release belong together.** A CLI run from a repository checkout becomes the new CLI as soon as the checkout is updated. Against a server that is not released yet, it cannot create requests.
 - **Rollback strands version 2 requests.** The previous web client cannot open their links. They work again after rolling forward, if they have not expired.
 
-## Decisions needed
+## Decisions
 
-1. **Library.** Accept option A without an independent audit (recommended), take option B, or wait for an audited or native implementation and keep X25519 until then.
-2. **Creation of version 1 by old CLIs.** Keep accepting it with no end date for now (recommended; those requests keep today's protection), or refuse it 30 days after the release. Reading existing requests works in both cases.
+1. **Library:** option A, without an independent audit. Waiting for an audited or native implementation would leave answers on X25519 alone.
+2. **Version 1 requests from old CLIs:** the service keeps accepting them, with no end date for now. Those requests keep the protection they have today.
