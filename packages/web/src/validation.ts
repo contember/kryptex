@@ -1,5 +1,5 @@
-import type { RequestSchemaField, SendField } from "@kryptex/contracts/payloads";
-import { MAX_FIELDS, MAX_HELP_UTF8_BYTES, MAX_LABEL_UTF8_BYTES, MAX_VALUE_UTF8_BYTES } from "@kryptex/contracts/protocol";
+import type { RequestResponsePayload, RequestSchemaPayload, SendField } from "@kryptex/contracts/payloads";
+import { ALLOWED_PLAINTEXT_BUCKET_LENGTHS, MAX_FIELDS, MAX_HELP_UTF8_BYTES, MAX_LABEL_UTF8_BYTES, MAX_VALUE_UTF8_BYTES } from "@kryptex/contracts/protocol";
 
 const CROCKFORD_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CANONICAL_FACTOR_PATTERN = /^(?:[0-9A-HJKMNP-TV-Z]{5}-){4}[0-9A-HJKMNP-TV-Z]{6}$/i;
@@ -73,13 +73,24 @@ export function validateRequestDraft(title: string, instructions: string, fields
   return validDraft("Nothing is sent until you create the request.");
 }
 
-export function validateRequestAnswers(fields: readonly RequestSchemaField[], answers: Readonly<Record<string, string>>): DraftValidation {
-  for (const field of fields) {
+export function requestResponse(schema: RequestSchemaPayload, answers: Readonly<Record<string, string>>): RequestResponsePayload {
+  return {
+    answers: schema.fields.filter((field) => field.type !== "instruction").map((field) => ({ id: field.id, value: answers[field.id] ?? "" })),
+    kind: "request-response",
+    schema
+  };
+}
+
+export function validateRequestAnswers(schema: RequestSchemaPayload, answers: Readonly<Record<string, string>>): DraftValidation {
+  for (const field of schema.fields) {
     if (field.type === "instruction") continue;
     const value = answers[field.id] ?? "";
     if (field.required && value.length === 0) return invalidDraft(`Fill in “${field.label}” before you send.`);
     if (utf8ByteLength(value) > MAX_VALUE_UTF8_BYTES) return invalidDraft(`The answer to “${field.label}” is too long. The limit is ${MAX_VALUE_UTF8_BYTES} bytes.`);
   }
+  // Key order does not change the length, so this equals the canonical payload. The plaintext adds a 4-byte length.
+  const excess = utf8ByteLength(JSON.stringify(requestResponse(schema, answers))) + 4 - Math.max(...ALLOWED_PLAINTEXT_BUCKET_LENGTHS);
+  if (excess > 0) return invalidDraft(`The answers are too long together. Shorten them by ${excess} bytes.`);
   return validDraft("Nothing is sent until you press the button.");
 }
 

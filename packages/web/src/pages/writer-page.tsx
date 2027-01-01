@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import type { RequestResponsePayload, RequestSchemaPayload } from "@kryptex/contracts/payloads";
+import type { RequestSchemaPayload } from "@kryptex/contracts/payloads";
 import { decodeBase64Url, decryptRequestSchemaEnvelope, deriveRequestWriteKeys, encodeBase64Url, receiptBase64Url, receiptDisplay, sealRequestResponse } from "@kryptex/crypto";
 import { useClient } from "../client-context";
-import { checkedResponseExpiry, classifyReadFailure, classifySubmitFailure, consumeBundle, exactEnvelopeForRetry, factorFromInput } from "../crypto-flow";
+import { canResendAnswer, checkedResponseExpiry, classifyReadFailure, classifySubmitFailure, consumeBundle, exactEnvelopeForRetry, factorFromInput } from "../crypto-flow";
 import type { FragmentCapture } from "../fragment";
 import { FactorInput, FieldHint, FragmentNotice, LinkProblem, OperationNotice, PageIntro, StatusMessage, ValueInput, normalizedFactorInput, type OperationState } from "../ui";
-import { validateRequestAnswers } from "../validation";
+import { requestResponse, validateRequestAnswers } from "../validation";
 
 interface OpenedSchema { readonly clientNotAfter: number; readonly digest: Uint8Array<ArrayBuffer>; readonly schema: RequestSchemaPayload; readonly serverExpiresAt: number; readonly writeToken: string; }
 
@@ -42,8 +42,7 @@ export function WriterPage({ capture }: { readonly capture: FragmentCapture }) {
     setState("working");
     try {
       const exact = await exactEnvelopeForRetry(envelope, async () => {
-        const payload: RequestResponsePayload = { answers: opened.schema.fields.filter((field) => field.type !== "instruction").map((field) => ({ id: field.id, value: answers[field.id] ?? "" })), kind: "request-response", schema: opened.schema };
-        return encodeBase64Url(await sealRequestResponse({ bundle, expectedClientNotAfter: opened.clientNotAfter, payload, schemaDigest: opened.digest }));
+        return encodeBase64Url(await sealRequestResponse({ bundle, expectedClientNotAfter: opened.clientNotAfter, payload: requestResponse(opened.schema, answers), schemaDigest: opened.digest }));
       });
       if (envelope === null) setEnvelope(exact);
       const bytes = decodeBase64Url(exact);
@@ -55,7 +54,7 @@ export function WriterPage({ capture }: { readonly capture: FragmentCapture }) {
     } catch (error) { setState(classifySubmitFailure(error)); }
   }
 
-  const answerValidation = opened === null ? { message: "", valid: false } : validateRequestAnswers(opened.schema.fields, answers);
+  const answerValidation = opened === null ? { message: "", valid: false } : validateRequestAnswers(opened.schema, answers);
   const sealed = envelope !== null;
   const started = Object.values(answers).some((value) => value.length > 0);
 
@@ -109,9 +108,9 @@ export function WriterPage({ capture }: { readonly capture: FragmentCapture }) {
               <strong>{receipt}</strong>
               <p>{receiptMatch === true ? "Kryptex returned the same receipt as this page computed." : receiptMatch === false ? "Kryptex returned a different receipt. Treat the answer as not confirmed and keep this code." : "The answer is not confirmed yet. Keep this code."} If it matters, compare all 64 characters with the person who asked, another way than the link (a call, for example). A match proves only that you both have the same encrypted answer. It does not prove who wrote it, what it says, or that the service behaved.</p>
             </div>
-            {state === "unknown" ? <button className="secondary-button" onClick={() => { void submit(); }} type="button">Send the same answer again</button> : null}
+            {canResendAnswer(state) ? <button className="secondary-button" onClick={() => { void submit(); }} type="button">Send the same answer again</button> : null}
           </div>}
       </>}
-    <OperationNotice state={state} />
+    <OperationNotice action={opened === null ? "open" : "answer"} state={state} />
   </div>;
 }

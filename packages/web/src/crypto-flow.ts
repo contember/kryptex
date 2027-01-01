@@ -15,7 +15,7 @@ import {
   type KryptexBundle
 } from "@kryptex/crypto";
 import type { FragmentCapture } from "./fragment";
-import type { Protection } from "./ui";
+import type { OperationState, Protection } from "./ui";
 
 export interface FactorMaterial {
   readonly factor: Uint8Array<ArrayBuffer> | undefined;
@@ -127,6 +127,11 @@ export function classifyReadFailure(error: unknown): "unavailable" | "rate_limit
 export function classifySubmitFailure(error: unknown): "unknown" | "unavailable" {
   if (error instanceof ApiFailure && (error.ambiguous || error.code === "unavailable")) return "unknown";
   return "unavailable";
+}
+
+/** The sealed answer cannot be edited any more, and sending the same bytes twice is safe, so every failure offers it again. */
+export function canResendAnswer(state: OperationState): boolean {
+  return state === "unknown" || state === "unavailable";
 }
 
 /**

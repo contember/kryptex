@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { RequestSchemaField } from "@kryptex/contracts/payloads";
+import { MAX_FIELDS, MAX_VALUE_UTF8_BYTES } from "@kryptex/contracts/protocol";
+import type { RequestSchemaPayload } from "@kryptex/contracts/payloads";
+import { encodeBase64Url, encodePayload, selectBucketLength } from "@kryptex/crypto";
 
-import { isValidCrockfordFactor, normalizeCrockfordFactor, requiredArtifactsWording, requiredReceiptSaved, utf8ByteLength, validatePassphrase, validateRequestAnswers, validateRequestDraft, validateSendDraft } from "./validation";
+import { isValidCrockfordFactor, normalizeCrockfordFactor, requiredArtifactsWording, requestResponse, requiredReceiptSaved, utf8ByteLength, validatePassphrase, validateRequestAnswers, validateRequestDraft, validateSendDraft } from "./validation";
 
 describe("passphrase validation", () => {
   it("counts UTF-8 bytes rather than JavaScript characters", () => {
@@ -69,6 +71,15 @@ describe("Crockford second-key validation", () => {
   });
 });
 
+function requestSchema(count: number): RequestSchemaPayload {
+  return {
+    fields: Array.from({ length: count }, (_, index) => ({ help: "", id: `item000${index + 1}`, label: `Item ${index + 1}`, required: true, type: "long-text" })),
+    kind: "request-schema-v2",
+    recipientPublicKey: encodeBase64Url(new Uint8Array(1216)),
+    title: "Request"
+  };
+}
+
 describe("local payload limits", () => {
   it("validates send text and structured fields in UTF-8 bytes", () => {
     expect(validateSendDraft("text", "x".repeat(262_144), []).valid).toBe(true);
@@ -85,9 +96,24 @@ describe("local payload limits", () => {
   });
 
   it("blocks missing and oversized request answers before sealing", () => {
-    const fields: readonly RequestSchemaField[] = [{ help: "", id: "field001", label: "API key", required: true, type: "secret" }];
-    expect(validateRequestAnswers(fields, {}).message).toContain("API key");
-    expect(validateRequestAnswers(fields, { field001: "x".repeat(262_144) }).valid).toBe(true);
-    expect(validateRequestAnswers(fields, { field001: `${"x".repeat(262_143)}€` }).message).toContain("262144");
+    const schema = requestSchema(1);
+    expect(validateRequestAnswers(schema, {}).message).toContain("Item 1");
+    expect(validateRequestAnswers(schema, { item0001: "x".repeat(262_144) }).valid).toBe(true);
+    expect(validateRequestAnswers(schema, { item0001: `${"x".repeat(262_143)}€` }).message).toContain("262144");
+  });
+
+  it("blocks answers that fit one by one but not together, and says by how much", () => {
+    const schema = requestSchema(MAX_FIELDS);
+    const answers: Record<string, string> = Object.fromEntries(schema.fields.map((field) => [field.id, "x"]));
+    for (const id of ["item0001", "item0002", "item0003"]) answers[id] = "é\n\"".repeat(50_000);
+    const used = encodePayload(requestResponse(schema, answers)).byteLength;
+    answers["item0004"] = "x".repeat(1 + 1_048_572 - used);
+    expect(answers["item0004"].length).toBeLessThan(MAX_VALUE_UTF8_BYTES);
+    expect(validateRequestAnswers(schema, answers).valid).toBe(true);
+    expect(selectBucketLength(encodePayload(requestResponse(schema, answers)).byteLength)).toBe(1_048_576);
+
+    const tooLong = { ...answers, item0004: `${answers["item0004"]}123` };
+    expect(validateRequestAnswers(schema, tooLong)).toEqual({ message: "The answers are too long together. Shorten them by 3 bytes.", valid: false });
+    expect(() => selectBucketLength(encodePayload(requestResponse(schema, tooLong)).byteLength)).toThrow();
   });
 });
