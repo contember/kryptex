@@ -54,7 +54,7 @@ The hybrid limits the damage. A defect confined to ML-KEM leaves X25519 in place
 | C. `hpke` 1.1.10 with `@panva/hpke-noble` 1.1.9 | +23.8 kB | Follows the current HPKE drafts | Second HPKE library next to the current one |
 | D. `mlkem-wasm` 0.0.7 | not measured | Built on `mlkem-native` | Labelled beta, no release since September 2025; we would write the combiner |
 
-The main script is 137.8 kB gzip today, so option A adds about 6 %.
+The sizes above are for the library alone. In the finished build the main script grew from 137.8 to 148.2 kB gzip (7.6 %).
 
 **Decision: A**, shipped with exact versions, including the transitive ones. Option B serves as a second implementation in the vector checker and is not shipped. `@hpke/core` had a critical nonce-reuse advisory ([CVE-2025-64767](https://github.com/dajiaji/hpke-js/security/advisories/GHSA-73g8-5h73-26h4)), fixed in 1.7.5; the repository uses 1.9.0.
 
@@ -121,7 +121,7 @@ The writer decrypts the form, hashes the public key inside it and compares the h
 
 - **Independent vectors:** the published X-Wing and HPKE vectors, plus complete version 2 fixtures written by a small Go program that uses only Go's standard library and the specification, not our code.
 - **Both halves needed:** knowing only the X25519 secret or only the ML-KEM secret does not open an answer.
-- **Compatibility:** stored version 1 records and requests in the automated tests, and a manual run of the released `v1.5.1` CLI and service against the new ones before the merge.
+- **Compatibility:** stored version 1 records and requests in the automated tests, and a manual local run of the released `v1.5.1` CLI and service against the new ones, with storage carried over from the old service to the new one.
 - **Downgrade:** a server that refuses version 2, swaps an answer for `KXR1`, or alters the form.
 - The version 1 vectors stay unchanged and keep passing.
 
