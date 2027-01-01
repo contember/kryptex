@@ -39,10 +39,14 @@ import {
   decryptRequestSchemaEnvelope,
   decryptSendEnvelope,
   deriveRandomFactor,
+  deriveRecipientKeyPair,
+  deriveRequestOwnerKeys,
   deriveRequestWriteKeys,
   deriveSendRecipientKeys,
   encodeBase64Url,
+  encryptRequestSchemaEnvelope,
   parseKxe1Header,
+  parseResponseHeader,
   randomBytes,
   sealRequestResponse
 } from "@kryptex/crypto";
@@ -69,6 +73,8 @@ interface StoredSend {
 }
 
 type Fault = "commit-then-lose-response" | "lose-response" | null;
+/** `spend-then-fail` plays a rollout in which a new Worker spends the permit and a resource object of the old version refuses the form. */
+type CreateFault = Fault | "spend-then-fail";
 
 interface StoredGrant {
   readonly expiresAt: number;
@@ -96,7 +102,11 @@ class FakeService implements NativeClient {
   rejectNextMint = false;
   rejectNextPermitStatus = false;
   permitUsed = false;
-  createFault: Fault = null;
+  createFault: CreateFault = null;
+  /** Time a create spends on the way, which can make its `settleNotAfter` too close. */
+  createDelaySeconds = 0;
+  /** False plays a service that predates protocol version 2 and rejects its form before it spends the permit. */
+  protocolV2 = true;
   pickupFault: Fault = null;
   readonly grants = new Map<string, StoredGrant>();
   readonly requests = new Map<string, StoredRequest>();
@@ -222,7 +232,17 @@ class FakeService implements NativeClient {
   }
 
   createRequest(input: RequestCreateRequest, permit?: string): Promise<CreateResourceResponse> {
+    this.clock += this.createDelaySeconds * 1_000;
+    this.createDelaySeconds = 0;
+    if (input.settleNotAfter < this.seconds + 15) return Promise.reject(new ApiFailure("invalid_request", false));
+    if (!this.protocolV2 && parseKxe1Header(decodeBase64Url(input.envelope)).contentMode === 3) {
+      return Promise.reject(new ApiFailure("invalid_request", false));
+    }
     this.#consumePermit(permit);
+    if (this.createFault === "spend-then-fail") {
+      this.createFault = null;
+      return Promise.reject(new ApiFailure("internal_error", true));
+    }
     const serverExpiresAt = this.seconds + input.ttlSeconds;
     this.requests.set(input.locator, { envelope: decodeBase64Url(input.envelope), ownerToken: input.ownerToken, response: null, serverExpiresAt, state: "waiting" });
     if (this.createFault === "commit-then-lose-response") {
@@ -285,14 +305,13 @@ class FakeService implements NativeClient {
     if (bundle.kind !== 3) throw new Error("not a write link");
     const stored = this.requests.get(encodeBase64Url(bundle.requestLocator));
     if (stored === undefined) throw new Error("unknown request");
-    const keys = await deriveRequestWriteKeys(bundle.writeSeed, 0);
-    const schema = await decryptRequestSchemaEnvelope(stored.envelope, keys.schemaKey, 0, bundle.recipientPublicKey, stored.serverExpiresAt, this.seconds);
+    const keys = await deriveRequestWriteKeys(bundle.version, bundle.writeSeed, 0);
+    const schema = await decryptRequestSchemaEnvelope(stored.envelope, keys.schemaKey, bundle, stored.serverExpiresAt, this.seconds);
     const answers: RequestAnswer[] = schema.payload.fields.filter((entry) => entry.type !== "instruction").map((entry) => ({ id: entry.id, value: answer(entry.id) }));
     stored.response = await sealRequestResponse({
+      bundle,
       expectedClientNotAfter: schema.header.clientNotAfter,
       payload: { answers, kind: "request-response", schema: schema.payload },
-      recipientPublicKey: bundle.recipientPublicKey,
-      requestLocator: bundle.requestLocator,
       schemaDigest: schema.header.schemaDigest
     });
     stored.state = "submitted";
@@ -492,6 +511,87 @@ describe("request", () => {
     expect(await kryptex("wait", handle)).toMatchObject({ exitCode: 1, output: { error: "answer_invalid" } });
   });
 
+  it("creates version 2 requests whose link, form, and answer all carry that version", async () => {
+    const handle = await createRequest(...EXPECT_SECRET);
+    const writeUrl = await pairAndCreate(handle);
+    expect(decodeBundle(writeUrl.slice(writeUrl.indexOf("#") + 1))).toMatchObject({ kind: 3, version: 2 });
+    await service.submit(writeUrl, answers);
+    const stored = [...service.requests.values()][0];
+    expect(parseKxe1Header(stored?.envelope ?? new Uint8Array()).contentMode).toBe(3);
+    expect(parseResponseHeader(stored?.response ?? new Uint8Array()).version).toBe(2);
+    expect(await kryptex("wait", handle)).toMatchObject({ exitCode: 0, output: { state: "delivered" } });
+  });
+
+  it("finishes a version 1 request recorded by an earlier CLI as version 1", async () => {
+    const handle = await createRequest(...EXPECT_SECRET);
+    await pairAndCreate(handle);
+    const writeUrl = await replaceWithVersion1(handle);
+    expect(decodeBundle(writeUrl.slice(writeUrl.indexOf("#") + 1))).toMatchObject({ kind: 3, version: 1 });
+    await service.submit(writeUrl, answers);
+    expect(parseResponseHeader([...service.requests.values()].at(-1)?.response ?? new Uint8Array()).version).toBe(1);
+    expect(await kryptex("wait", handle)).toMatchObject({ exitCode: 0, output: { state: "delivered" } });
+  });
+
+  it("waits for a service without version 2 instead of falling back to version 1", async () => {
+    const handle = await createRequest(...EXPECT_SECRET);
+    service.protocolV2 = false;
+    service.approved = true;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      expect(await kryptex("wait", handle)).toMatchObject({ exitCode: 1, output: { error: "protocol_unsupported", retryable: true } });
+    }
+    expect(service.requests.size).toBe(0);
+    service.protocolV2 = true;
+    const waiting = await kryptex("wait", handle);
+    expect(waiting).toMatchObject({ exitCode: 3, output: { action: "hand_over_write_link" } });
+    await service.submit(text(waiting.output, "writeUrl"), answers);
+    expect(await kryptex("wait", handle)).toMatchObject({ exitCode: 0, output: { state: "delivered" } });
+  });
+
+  it("creates the request on a retry after a create arrived too late", async () => {
+    const handle = await createRequest(...EXPECT_SECRET);
+    service.approved = true;
+    service.createDelaySeconds = 50;
+    expect(await kryptex("wait", handle)).toMatchObject({ exitCode: 1, output: { error: "protocol_unsupported", retryable: true } });
+    expect(await kryptex("wait", handle)).toMatchObject({ exitCode: 3, output: { action: "hand_over_write_link" } });
+  });
+
+  it("recovers when the service spends the permit and then fails to store the request", async () => {
+    const handle = await createRequest(...EXPECT_SECRET);
+    service.approvalScope = "device";
+    service.approved = true;
+    service.createFault = "spend-then-fail";
+    const waiting = await kryptex("wait", handle);
+    expect(waiting).toMatchObject({ exitCode: 3, output: { action: "hand_over_write_link" } });
+    expect(service.requests.size).toBe(1);
+    expect([...service.grants.values()][0]?.minted).toBe(2);
+    await service.submit(text(waiting.output, "writeUrl"), answers);
+    expect(await kryptex("wait", handle)).toMatchObject({ exitCode: 0, output: { state: "delivered" } });
+  });
+
+  it("rejects a version 1 answer the service returns for a version 2 request", async () => {
+    const handle = await createRequest(...EXPECT_SECRET);
+    await pairAndCreate(handle);
+    const original = [...service.requests.values()][0];
+    if (original === undefined) throw new Error("no request");
+    const recorded = readFileSync(recordPath(handle), "utf8");
+    await service.submit(await replaceWithVersion1(handle), answers);
+    original.response = [...service.requests.values()].at(-1)?.response ?? null;
+    original.state = "submitted";
+    writeFileSync(recordPath(handle), recorded);
+    expect(parseResponseHeader(original.response ?? new Uint8Array()).version).toBe(1);
+    expect(await kryptex("wait", handle)).toMatchObject({ exitCode: 1, output: { error: "answer_invalid" } });
+  });
+
+  it("refuses a record with an unknown protocol version", async () => {
+    const handle = await createRequest(...EXPECT_SECRET);
+    await pairAndCreate(handle);
+    const recorded = readFileSync(recordPath(handle), "utf8");
+    const unknown = recorded.replace("\"protocolVersion\":2", "\"protocolVersion\":3");
+    expect(unknown).not.toBe(recorded);
+    writeFileSync(recordPath(handle), unknown);
+    expect(await kryptex("wait", handle)).toMatchObject({ exitCode: 1, output: { error: "state_invalid" } });
+  });
+
   it("starts a new pairing when the permit was already used", async () => {
     const handle = await createRequest("--env-file", ".env", "--env-dialect", "literal");
     service.approved = true;
@@ -515,6 +615,51 @@ describe("request", () => {
     expect(JSON.stringify(listed.output)).not.toContain(writeUrl.slice(writeUrl.indexOf("#") + 1));
   });
 });
+
+/** A sink that succeeds only when the delivered value is the submitted one. */
+const EXPECT_SECRET = ["--exec", "--", "sh", "-c", `test "$API_KEY" = '${SECRET}'`];
+
+/** Replaces a waiting request by a version 1 request, recorded as the CLI before version 2 recorded it, and returns its write link. */
+async function replaceWithVersion1(handle: string): Promise<string> {
+  const [locator, writeSeed, ownerSeed] = [randomBytes(16), randomBytes(32), randomBytes(32)];
+  const [write, owner] = await Promise.all([deriveRequestWriteKeys(1, writeSeed, 0), deriveRequestOwnerKeys(1, ownerSeed)]);
+  const { publicKey } = await deriveRecipientKeyPair(1, owner.recipientSeed);
+  const serverExpiresAt = service.seconds + 900;
+  const envelope = await encryptRequestSchemaEnvelope({
+    clientNotAfter: serverExpiresAt,
+    factorMode: 0,
+    payload: {
+      fields: [
+        { help: "", id: "field001", label: "Read me", required: false, type: "instruction" },
+        { help: "Starts with sk-", id: "field002", label: "API key", required: true, type: "secret" },
+        { help: "", id: "field003", label: "Region", required: false, type: "text" }
+      ],
+      kind: "request-schema",
+      recipientPublicKey: encodeBase64Url(publicKey),
+      title: "Deploy credentials"
+    },
+    schemaKey: write.schemaKey
+  });
+  service.requests.set(encodeBase64Url(locator), { envelope, ownerToken: encodeBase64Url(owner.ownerToken), response: null, serverExpiresAt, state: "waiting" });
+  rewriteRecord(handle, (record) => ({
+    ...record,
+    phase: {
+      name: "waiting",
+      reported: false,
+      request: {
+        clientNotAfter: serverExpiresAt,
+        locator: encodeBase64Url(locator),
+        ownerSeed: encodeBase64Url(ownerSeed),
+        schemaDigest: encodeBase64Url(parseKxe1Header(envelope).schemaDigest),
+        serverExpiresAt,
+        writeSeed: encodeBase64Url(writeSeed)
+      }
+    }
+  }));
+  const reported = await kryptex("wait", handle);
+  expect(reported).toMatchObject({ exitCode: 3, output: { action: "hand_over_write_link" } });
+  return text(reported.output, "writeUrl");
+}
 
 /** Creates a second, unrelated request and returns its write link. */
 async function createOtherForm(): Promise<string> {

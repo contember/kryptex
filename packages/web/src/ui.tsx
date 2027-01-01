@@ -354,8 +354,15 @@ function Notice({ alert, children }: { readonly alert: boolean; readonly childre
   return <div className="operation-notice" ref={notice} role={alert ? "alert" : "status"} tabIndex={alert ? -1 : undefined}>{children}</div>;
 }
 
-/** `creating` words the unavailable state for a create form, where no link exists yet to be unavailable. */
-export function OperationNotice({ state, retry, creating = false }: { readonly state: OperationState; readonly retry?: () => void; readonly creating?: boolean }) {
+const UNAVAILABLE_NOTICE = {
+  answer: { detail: "Wait a moment, then send the same answer again. If it keeps failing, ask for a new link.", title: "Kryptex did not accept the answer." },
+  create: { detail: "Kryptex could not create it. What you wrote is still on this page. Try again in a moment.", title: "Nothing was created." },
+  open: { detail: "It may have expired, been used up or revoked, or be incomplete. A wrong passphrase or second key looks the same. Kryptex does not say which, on purpose.", title: "This link does not work." },
+  seal: { detail: "Nothing was sent. Check the answers for damaged characters, then try again.", title: "The answer could not be encrypted." }
+} as const;
+
+/** `action` words the unavailable state: only opening a link can show that the link itself does not work. */
+export function OperationNotice({ state, retry, action = "open" }: { readonly state: OperationState; readonly retry?: () => void; readonly action?: keyof typeof UNAVAILABLE_NOTICE }) {
   if (state === "waiting") {
     return <Notice alert={false} key="waiting">
       <strong>No answer yet.</strong>
@@ -372,10 +379,8 @@ export function OperationNotice({ state, retry, creating = false }: { readonly s
   }
   if (state === "unavailable") {
     return <Notice alert key="unavailable">
-      <strong>{creating ? "Nothing was created." : "This link does not work."}</strong>
-      <p>{creating
-        ? "Kryptex could not create it. What you wrote is still on this page. Try again in a moment."
-        : "It may have expired, been used up or revoked, or be incomplete. A wrong passphrase or second key looks the same. Kryptex does not say which, on purpose."}</p>
+      <strong>{UNAVAILABLE_NOTICE[action].title}</strong>
+      <p>{UNAVAILABLE_NOTICE[action].detail}</p>
     </Notice>;
   }
   if (state === "rate_limited") {

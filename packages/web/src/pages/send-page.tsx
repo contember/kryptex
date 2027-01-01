@@ -251,7 +251,7 @@ export function SendPage() {
           <p>Copy your text somewhere safe first. Leaving this page clears it.</p>
           <a className="primary-button" href={gatePath("send")}>Do the check again</a>
         </div>
-        : <OperationNotice creating state={state} />}
+        : <OperationNotice action="create" state={state} />}
     <NavigationGuard description="If you leave now, the link cannot be recovered." title="Stay until the link is confirmed?" when={pending !== null} />
   </div>;
 }

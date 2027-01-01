@@ -6,7 +6,8 @@ import { APP_ROUTES } from "./app";
 import { RequestPage, requestShareArtifacts } from "./pages/request-page";
 import { SendPage, sendShareArtifacts } from "./pages/send-page";
 import { PairPage } from "./pages/static-pages";
-import { LinkProblem, OperationNotice, ProtectionOptions, SecretField, ShareSlip } from "./ui";
+import { AnswerResult } from "./pages/writer-page";
+import { LinkProblem, OperationNotice, ProtectionOptions, SecretField, ShareSlip, type OperationState } from "./ui";
 import { creationPath, gatePath, parseCreationIntent } from "./verification";
 
 function render(element: ReactNode): string {
@@ -23,6 +24,15 @@ describe("real route surface", () => {
   it("prefills a pairing code from the fragment and wipes the copied bytes", () => { const fragmentBytes = new TextEncoder().encode("abcd-efgh"); const markup = render(<PairPage capture={{ canonicalPathname: "/pair", fragmentBytes, hadFragment: true }} />); expect(markup).toContain('value="ABCD-EFGH"'); expect(markup).toContain("Approve only a code that your own terminal shows"); expect(Array.from(fragmentBytes).every((byte) => byte === 0)).toBe(true); });
   it("keeps concealed values out of initial markup", () => { expect(renderToStaticMarkup(<SecretField label="API key" value="must-not-render" />)).not.toContain("must-not-render"); });
   it("uses generic failure copy", () => { expect(renderToStaticMarkup(<OperationNotice state="unknown" />)).toContain("could not confirm"); expect(renderToStaticMarkup(<OperationNotice state="unavailable" />)).not.toContain("Error:"); });
+  it("offers a refused answer again and does not blame the link", () => {
+    const result = (state: OperationState): string => renderToStaticMarkup(<AnswerResult onResend={() => undefined} receipt="0A1B2C3D" receiptMatch={state === "done" ? true : null} state={state} />);
+    expect(result("unavailable")).toContain("Send the same answer again</button>");
+    expect(result("unavailable")).toContain("Kryptex did not accept the answer.");
+    expect(result("unavailable")).not.toContain("This link does not work");
+    expect(result("unknown")).toContain("Send the same answer again</button>");
+    expect(result("working")).not.toContain("</button>");
+    expect(result("done")).not.toContain("</button>");
+  });
   it("defaults a write link to link-only protection and a sent secret to a second key", () => { const request = render(<RequestPage />); const send = render(<SendPage />); expect(request).toContain("Anyone who has the write link can answer"); expect(request).not.toContain("The other person also needs the second key"); expect(send).toContain("The recipient also needs the second key"); });
   it("offers an open action only on artifacts that carry one", () => { const markup = render(<ShareSlip artifacts={[{ channel: "Send it", id: "write", required: true, title: "Write link", value: "WRITE-URL" }, { channel: "Keep it", id: "pickup", openLabel: "Open", required: true, title: "Pickup link", value: "PICKUP-URL" }]} onSaved={() => undefined} saved={{}} title="Request sealed" />); expect(markup).toContain('href="PICKUP-URL"'); expect(markup).toContain('target="_blank"'); expect(markup).toContain('rel="noopener noreferrer"'); expect(markup).toContain(">Open</a>"); expect(markup).not.toContain('href="WRITE-URL"'); });
   it("states the limits of every protection mode", () => { const markup = renderToStaticMarkup(<ProtectionOptions onChange={() => undefined} value="second-key" />); expect(markup).toContain("same device or account may not be independent"); expect(markup).toContain("a weak passphrase can still be guessed"); expect(markup).toContain("bearer credential"); });

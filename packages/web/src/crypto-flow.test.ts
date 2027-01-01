@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiFailure } from "@kryptex/client";
-import { checkedResponseExpiry, classifyConsumingFailure, classifyReadFailure, classifySubmitFailure, createFactor, exactEnvelopeForRetry, factorFromInput, shortenedExpiryRequest, shouldPollRequestStatus } from "./crypto-flow";
+import { canResendAnswer, checkedResponseExpiry, classifyConsumingFailure, classifyReadFailure, classifySubmitFailure, createFactor, exactEnvelopeForRetry, factorFromInput, shortenedExpiryRequest, shouldPollRequestStatus } from "./crypto-flow";
 
 describe("factor helpers", () => {
   it("round-trips all three factor modes", async () => {
@@ -44,8 +44,18 @@ describe("safe controller decisions", () => {
     expect(classifyConsumingFailure(new ApiFailure("rate_limited", false), true)).toBe("unknown");
     expect(classifyReadFailure(new ApiFailure("rate_limited", false))).toBe("rate_limited");
     expect(classifyReadFailure(new Error("decrypt"))).toBe("unavailable");
-    expect(classifySubmitFailure(new ApiFailure("unavailable", false))).toBe("unknown");
-    expect(classifySubmitFailure(new ApiFailure("invalid_request", false))).toBe("unavailable");
+    expect(classifySubmitFailure(new ApiFailure("unavailable", false), "idle")).toBe("unknown");
+    expect(classifySubmitFailure(new ApiFailure("invalid_request", false), "idle")).toBe("unavailable");
+    expect(classifySubmitFailure(new ApiFailure("rate_limited", false), "unavailable")).toBe("unavailable");
+    expect(classifySubmitFailure(new ApiFailure("rate_limited", false), "unknown")).toBe("unknown");
+  });
+
+  it("offers the sealed answer again after an unconfirmed and after a refused submission", () => {
+    for (const error of [new ApiFailure("network", true), new ApiFailure("rate_limited", false), new ApiFailure("invalid_request", false)]) {
+      expect(canResendAnswer(classifySubmitFailure(error, "idle"))).toBe(true);
+    }
+    expect(canResendAnswer("working")).toBe(false);
+    expect(canResendAnswer("done")).toBe(false);
   });
 
   it("polls the pickup status only while an unanswered request needs nothing from the owner", () => {

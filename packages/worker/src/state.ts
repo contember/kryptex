@@ -1,4 +1,4 @@
-import type { CapabilityKind, DeviceGrantDays, FactorMode } from "@kryptex/contracts/protocol";
+import type { CapabilityKind, DeviceGrantDays, FactorMode, RequestVersion } from "@kryptex/contracts/protocol";
 
 export interface ObjectMetadata {
   readonly digest: string;
@@ -43,6 +43,8 @@ export interface RequestRecord extends ResourceRecord {
   readonly factorMode: FactorMode;
   readonly kind: "request";
   readonly ownerTag: string;
+  /** Absent on requests stored before protocol version 2; those are version 1. */
+  readonly protocolVersion?: RequestVersion;
   readonly responseAttemptId: string | null;
   readonly responseObject: ObjectMetadata | null;
   readonly schemaDigest: string | null;

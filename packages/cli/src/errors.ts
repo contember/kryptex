@@ -15,6 +15,7 @@ export type ErrorCode =
   | "exec_failed"
   | "handoff_failed"
   | "state_invalid"
+  | "protocol_unsupported"
   | "internal";
 
 const DETAILS: Readonly<Record<ErrorCode, { readonly message: string; readonly retryable: boolean }>> = {
@@ -28,6 +29,7 @@ const DETAILS: Readonly<Record<ErrorCode, { readonly message: string; readonly r
   internal: { message: "An unexpected failure occurred.", retryable: false },
   network: { message: "The service could not be reached. Run wait again.", retryable: true },
   pickup_lost: { message: "The answer was released by the service but not received. It cannot be recovered.", retryable: false },
+  protocol_unsupported: { message: "The service rejected the new request and may not support the encryption this CLI requires. The CLI never falls back to a weaker one. No request was created. Run wait again; if it repeats, the service must be updated first.", retryable: true },
   quota_exhausted: { message: "This machine's device grant reached its 50 permits in the last 24 hours. Run wait again later.", retryable: true },
   rate_limited: { message: "The service asked the client to slow down. Run wait again later.", retryable: true },
   revoked: { message: "The resource was revoked.", retryable: false },

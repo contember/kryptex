@@ -2,13 +2,15 @@ import { readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { ApiFailure } from "@kryptex/client";
-import { parseRequestSchemaPayload } from "@kryptex/contracts/payloads";
+import { parseRequestSchemaPayload, REQUEST_SCHEMA_KIND } from "@kryptex/contracts/payloads";
 import {
+  CURRENT_REQUEST_VERSION,
   DEFAULT_DEVICE_GRANT_DAYS,
   isDeviceGrantDays,
   isTtlSeconds,
   MAX_FIELDS,
   MAX_LABEL_UTF8_BYTES,
+  XWING_PUBLIC_KEY_BYTE_LENGTH,
   type DeviceGrantDays,
   type TtlSeconds
 } from "@kryptex/contracts/protocol";
@@ -131,8 +133,8 @@ export function parseFormSpec(text: string): { readonly fields: readonly StoredF
   try {
     parseRequestSchemaPayload({
       fields: fields.map((entry) => ({ help: entry.help, id: entry.id, label: entry.label, required: entry.required, type: entry.type })),
-      kind: "request-schema",
-      recipientPublicKey: encodeBase64Url(new Uint8Array(32)),
+      kind: REQUEST_SCHEMA_KIND[CURRENT_REQUEST_VERSION],
+      recipientPublicKey: encodeBase64Url(new Uint8Array(XWING_PUBLIC_KEY_BYTE_LENGTH)),
       title
     });
   } catch {

@@ -1,8 +1,9 @@
 import { describe, expect, test } from "vitest";
 import envelopeVectors from "../../../vectors/v1/envelopes.json";
 import negativeVectors from "../../../vectors/v1/negative.json";
-import { parseKxe1Envelope, parseKxr1Envelope } from "./envelopes.js";
-import { ALLOWED_KXE1_LENGTHS, ALLOWED_KXR1_LENGTHS } from "./protocol.js";
+import v2Vectors from "../../../vectors/v2/request.json";
+import { parseKxe1Envelope, parseResponseEnvelope } from "./envelopes.js";
+import { ALLOWED_KXE1_LENGTHS, ALLOWED_KXR1_LENGTHS, ALLOWED_KXR2_LENGTHS, MAX_KXR2_LENGTH } from "./protocol.js";
 
 function decodeBase64Url(encoded: string): Uint8Array {
   const padding = "=".repeat((4 - (encoded.length % 4)) % 4);
@@ -37,6 +38,44 @@ function resizeKxr1(encoded: string, length: number): string {
   return encodeBase64Url(resized);
 }
 
+function resizeKxr2(encoded: string, length: number): string {
+  const source = decodeBase64Url(encoded);
+  const resized = new Uint8Array(length);
+  resized.set(source.subarray(0, 1174));
+  new DataView(resized.buffer).setUint32(50, length - 1174);
+  return encodeBase64Url(resized);
+}
+
+describe("version 2 envelope headers", () => {
+  test("parses every form as content mode 3", () => {
+    for (const vector of v2Vectors.kxe1) {
+      expect(parseKxe1Envelope(vector.envelopeBase64url)).toMatchObject({ contentMode: 3, factorMode: vector.factorMode, maxRetrievals: 0 });
+    }
+  });
+
+  test("parses KXR2 at every allowed length and reports its version", () => {
+    for (const length of ALLOWED_KXR2_LENGTHS) {
+      const header = parseResponseEnvelope(resizeKxr2(v2Vectors.kxr2.envelopeBase64url, length));
+      expect(header.bytes.byteLength).toBe(length);
+      expect(header.enc.byteLength).toBe(1120);
+      expect(header.version).toBe(2);
+    }
+    expect(Math.max(...ALLOWED_KXR2_LENGTHS)).toBe(MAX_KXR2_LENGTH);
+  });
+
+  test("never accepts a length of the other version", () => {
+    for (const length of ALLOWED_KXR1_LENGTHS) expect(() => parseResponseEnvelope(resizeKxr2(v2Vectors.kxr2.envelopeBase64url, length))).toThrow();
+    for (const length of ALLOWED_KXR2_LENGTHS) expect(() => parseResponseEnvelope(resizeKxr1(envelopeVectors.kxr1.envelopeBase64url, length))).toThrow();
+  });
+
+  test("rejects every malformed envelope", () => {
+    for (const vector of v2Vectors.malformedContainers) {
+      if (vector.container === "KXE1") expect(() => parseKxe1Envelope(vector.valueBase64url), vector.id).toThrow();
+      if (vector.container === "KXR2") expect(() => parseResponseEnvelope(vector.valueBase64url), vector.id).toThrow();
+    }
+  });
+});
+
 describe("clear envelope headers", () => {
   test("parses every valid KXE1 vector", () => {
     for (const vector of envelopeVectors.kxe1) {
@@ -51,10 +90,11 @@ describe("clear envelope headers", () => {
 
   test("parses the valid KXR1 vector", () => {
     const vector = envelopeVectors.kxr1;
-    const header = parseKxr1Envelope(vector.envelopeBase64url);
+    const header = parseResponseEnvelope(vector.envelopeBase64url);
     expect(header.bytes.byteLength).toBe(vector.envelopeLength);
     expect(header.ciphertextLength).toBe(vector.ciphertextLength);
     expect(header.clientNotAfter).toBe(vector.clientNotAfter);
+    expect(header.version).toBe(1);
   });
 
   test("accepts every allowed boundary length", () => {
@@ -66,7 +106,7 @@ describe("clear envelope headers", () => {
       expect(parseKxe1Envelope(resizeKxe1(send.envelopeBase64url, length)).bytes.byteLength).toBe(length);
     }
     for (const length of ALLOWED_KXR1_LENGTHS) {
-      expect(parseKxr1Envelope(resizeKxr1(envelopeVectors.kxr1.envelopeBase64url, length)).bytes.byteLength).toBe(length);
+      expect(parseResponseEnvelope(resizeKxr1(envelopeVectors.kxr1.envelopeBase64url, length)).bytes.byteLength).toBe(length);
     }
   });
 
@@ -95,12 +135,12 @@ describe("clear envelope headers", () => {
     const vectors = negativeVectors.malformedContainers.filter((vector) => vector.container === "KXR1");
     expect(vectors.length).toBeGreaterThan(0);
     for (const vector of vectors) {
-      expect(() => parseKxr1Envelope(vector.valueBase64url), vector.id).toThrow();
+      expect(() => parseResponseEnvelope(vector.valueBase64url), vector.id).toThrow();
     }
   });
 
   test("rejects cross-container envelope confusion", () => {
     expect(() => parseKxe1Envelope(envelopeVectors.kxr1.envelopeBase64url)).toThrow();
-    expect(() => parseKxr1Envelope(envelopeVectors.kxe1[0]?.envelopeBase64url)).toThrow();
+    expect(() => parseResponseEnvelope(envelopeVectors.kxe1[0]?.envelopeBase64url)).toThrow();
   });
 });

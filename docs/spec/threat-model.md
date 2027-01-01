@@ -1,6 +1,6 @@
 # Threat model
 
-Status: frozen for protocol version 1.
+Status: covers protocol version 1 and [version 2](./protocol-v2.md), which changes only how request answers are sealed.
 
 ## Security objective
 
@@ -30,6 +30,7 @@ Kryptex transports short-lived secrets without exposing plaintext or decryption 
 | Adversary | Expected outcome |
 | --- | --- |
 | Reads R2 and Durable Object storage | Learns ciphertext, sizes, timestamps, and policy metadata; cannot decrypt content. |
+| Holds a write link and a copy of the stored answer, and later breaks X25519 with a quantum computer | Version 1: can decrypt the answer. Version 2: cannot, unless ML-KEM-768 is broken too. See [Request answers](#request-answers-and-future-attacks). |
 | Obtains a basic recipient link | Can retrieve and decrypt the secret. Basic links are bearer credentials. |
 | Obtains a management link | Learns policy state, release timestamps, and the wrong-token attempt count for that transfer, and can revoke or shorten it. Cannot decrypt, and learns nothing identifying about the recipient. |
 | Obtains only the link in split-key mode | Cannot authorize retrieval or decrypt content without the independent factor. |
@@ -46,7 +47,7 @@ Kryptex transports short-lived secrets without exposing plaintext or decryption 
 | Obtains a device token, for example from a backup or synced configuration | Mints creation permits up to the grant's quota until it expires or is revoked, and keeps outstanding permits for at most 120 seconds after revocation. Learns nothing about any transfer. |
 | Obtains a device management link | Sees the grant's expiry and hourly mint counts and can revoke it. Cannot mint permits. |
 | Runs as the same OS user as the CLI, such as the agent itself | Can read the CLI state, output files, and child environments. The CLI does not defend this boundary. |
-| Operates a malicious API behind an intact reviewed client | Can deny service, lie about state, retain or replay ciphertext, or release it too many times, but cannot decrypt without link material or a factor channel. A malicious web origin can instead change JavaScript and steal future data. Historical ciphertext remains protected only if the origin did not capture its link material or factors earlier. |
+| Operates a malicious API behind an intact reviewed client | Can deny service, including by refusing version 2, but cannot make a client fall back to version 1. Can lie about state, retain or replay ciphertext, or release it too many times, but cannot decrypt without link material or a factor channel. A malicious web origin can instead change JavaScript and steal future data. Historical ciphertext remains protected only if the origin did not capture its link material or factors earlier. |
 
 ## Explicit non-goals
 
@@ -61,6 +62,24 @@ Kryptex transports short-lived secrets without exposing plaintext or decryption 
 ## Storage compromise separation
 
 R2 stores encrypted envelopes only. Durable Objects store policy state, release timestamps, a wrong-token attempt count, random R2 object keys, and HMAC tags of capabilities. Release timestamps and the attempt count describe the transfer, not the person who opened it; no store holds a recipient address, user agent, or other identifier. A device grant stores capability tags, its expiry, hourly mint counts, and spent request IDs. Its random device locator is a per-installation pseudonym that the person chose to create; it links the permits that grant minted, but no store records which resource a permit created. The HMAC key is a Worker secret and is not stored with Durable Object state. No service-side store contains a content key, link seed, passphrase, random factor, or recipient private key.
+
+## Request answers and future attacks
+
+Sends and request forms use AES-256-GCM under keys from the link. They do not depend on public-key cryptography. Only a request answer does, because the writer seals it to the owner's public key.
+
+The public key never reaches the service in clear. It is in the write link (version 1) or in the encrypted form that the write link opens (version 2). An attacker therefore needs the write link and a copy of the stored answer, taken before pickup or expiry, and then a break of the public-key algorithm.
+
+- **Version 1** relies on X25519 alone. A large quantum computer would break it.
+- **Version 2** combines X25519 with ML-KEM-768 in X-Wing. The attacker must break both.
+
+A write link also decides what the writer can trust. A version 1 link vouches for the owner's key only: someone who holds the link and controls the service can change the title and labels the writer sees. The answer is still sealed to the owner. A version 2 link vouches for the whole form.
+
+What version 2 does not promise:
+
+- **The library is not audited.** `@hpke/hybridkem-x-wing` and its `mlkem` dependency have no independent security audit, and neither does any other JavaScript ML-KEM implementation we found. If only the ML-KEM part is wrong, X25519 still protects the answer as in version 1. An error in the code that combines the two is not covered by that argument; the published and independently generated vectors test that code.
+- **X-Wing is a draft.** Its specification is an Internet-Draft, not an RFC.
+- **JavaScript gives no constant-time guarantee.** Timing of the key operations on a user's device is not defended.
+- **Older clients still create version 1 requests.** The service accepts them with no end date. They keep the protection of version 1.
 
 ## Active-client limitation
 

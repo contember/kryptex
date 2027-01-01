@@ -439,7 +439,7 @@ Requires an unused creation permit.
 {"attemptId":"<base64url-16>","clientNotAfter":1787230800,"envelope":"<base64url-KXE1>","locator":"<base64url-16>","ownerToken":"<base64url-32>","settleNotAfter":1787227290,"ttlSeconds":3600,"writeToken":"<base64url-32>"}
 ```
 
-Attempt and settlement rules match send creation. The clear `KXE1` header must have request-schema mode, `maxRetrievals=0`, and a `clientNotAfter` matching the request. Creation uses a fresh schema candidate object and idempotent `init-if-empty`.
+Attempt and settlement rules match send creation. The clear `KXE1` header must have a request-schema mode (`contentMode` 2 for protocol version 1, 3 for [version 2](./protocol-v2.md)), `maxRetrievals=0`, and a `clientNotAfter` matching the request. Creation uses a fresh schema candidate object and idempotent `init-if-empty`.
 
 Response:
 
@@ -458,15 +458,15 @@ Returns the exact stored schema `KXE1` while state is `waiting`. It does not con
 ### `POST /api/v1/requests/submit`
 
 ```json
-{"envelope":"<base64url-KXR1>","locator":"<base64url-16>","writeToken":"<base64url-32>"}
+{"envelope":"<base64url-KXR1-or-KXR2>","locator":"<base64url-16>","writeToken":"<base64url-32>"}
 ```
 
-The clear `KXR1` `schemaDigest` and `clientNotAfter` must match immutable request metadata. Candidate upload and the `waiting` to `submitted` CAS follow the protocol ordering.
+The envelope must be `KXR1` for a version 1 request and `KXR2` for a version 2 request. Its clear `schemaDigest` and `clientNotAfter` must match immutable request metadata. A mismatch returns the generic unavailable response. Candidate upload and the `waiting` to `submitted` CAS follow the protocol ordering.
 
 Response:
 
 ```json
-{"receipt":"<base64url-SHA-256-of-exact-KXR1>"}
+{"receipt":"<base64url-SHA-256-of-exact-answer-envelope>"}
 ```
 
 The writer compares this value with the digest computed locally. A lost response has an unknown outcome: the response may have been accepted even though the client received no receipt.
@@ -493,10 +493,10 @@ Both success and generic unavailable include `Kryptex-State-Checked-At` with the
 {"locator":"<base64url-16>","ownerToken":"<base64url-32>"}
 ```
 
-Returns the exact stored `KXR1` once and changes state to `picked_up`. Response metadata:
+Returns the exact stored answer envelope once and changes state to `picked_up`. Response metadata:
 
 ```text
-Kryptex-Receipt: <base64url-SHA-256-of-exact-KXR1>
+Kryptex-Receipt: <base64url-SHA-256-of-exact-answer-envelope>
 Kryptex-Server-Expires-At: <decimal Unix seconds>
 ```
 

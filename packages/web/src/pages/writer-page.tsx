@@ -1,13 +1,29 @@
-import { useEffect, useRef, useState } from "react";
-import type { RequestResponsePayload, RequestSchemaPayload } from "@kryptex/contracts/payloads";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import type { RequestSchemaPayload } from "@kryptex/contracts/payloads";
 import { decodeBase64Url, decryptRequestSchemaEnvelope, deriveRequestWriteKeys, encodeBase64Url, receiptBase64Url, receiptDisplay, sealRequestResponse } from "@kryptex/crypto";
 import { useClient } from "../client-context";
-import { checkedResponseExpiry, classifyReadFailure, classifySubmitFailure, consumeBundle, exactEnvelopeForRetry, factorFromInput } from "../crypto-flow";
+import { canResendAnswer, checkedResponseExpiry, classifyReadFailure, classifySubmitFailure, consumeBundle, exactEnvelopeForRetry, factorFromInput } from "../crypto-flow";
 import type { FragmentCapture } from "../fragment";
 import { FactorInput, FieldHint, FragmentNotice, LinkProblem, OperationNotice, PageIntro, StatusMessage, ValueInput, normalizedFactorInput, type OperationState } from "../ui";
-import { validateRequestAnswers } from "../validation";
+import { requestResponse, validateRequestAnswers } from "../validation";
 
 interface OpenedSchema { readonly clientNotAfter: number; readonly digest: Uint8Array<ArrayBuffer>; readonly schema: RequestSchemaPayload; readonly serverExpiresAt: number; readonly writeToken: string; }
+
+/** What the writer sees once the answer is sealed: the receipt, and a way to send the same bytes again until the service confirms them. */
+export function AnswerResult({ onResend, receipt, receiptMatch, ref, state }: { readonly onResend: () => void; readonly receipt: string; readonly receiptMatch: boolean | null; readonly ref?: RefObject<HTMLDivElement | null>; readonly state: OperationState }) {
+  return <>
+    <div className="writer-result" ref={ref} tabIndex={-1}>
+      {receiptMatch === true ? <StatusMessage tone="success">Answer sent. The person who asked can now open it once. Nothing else is needed from you.</StatusMessage> : null}
+      <div className="fingerprint">
+        <span>Receipt for your answer</span>
+        <strong>{receipt}</strong>
+        <p>{receiptMatch === true ? "Kryptex returned the same receipt as this page computed." : receiptMatch === false ? "Kryptex returned a different receipt. Treat the answer as not confirmed and keep this code." : "The answer is not confirmed yet. Keep this code."} If it matters, compare all 64 characters with the person who asked, another way than the link (a call, for example). A match proves only that you both have the same encrypted answer. It does not prove who wrote it, what it says, or that the service behaved.</p>
+      </div>
+      {canResendAnswer(state) ? <button className="secondary-button" onClick={onResend} type="button">Send the same answer again</button> : null}
+    </div>
+    <OperationNotice action="answer" state={state} />
+  </>;
+}
 
 export function WriterPage({ capture }: { readonly capture: FragmentCapture }) {
   const client = useClient();
@@ -28,10 +44,10 @@ export function WriterPage({ capture }: { readonly capture: FragmentCapture }) {
     setState("working");
     try {
       const factorBytes = await factorFromInput(bundle.factorMode, bundle.salt, normalizedFactorInput(bundle.factorMode, factor));
-      const keys = await deriveRequestWriteKeys(bundle.writeSeed, bundle.factorMode, factorBytes);
+      const keys = await deriveRequestWriteKeys(bundle.version, bundle.writeSeed, bundle.factorMode, factorBytes);
       const response = await client.requestSchema({ locator: encodeBase64Url(bundle.requestLocator), writeToken: encodeBase64Url(keys.writeToken) });
       const serverExpiresAt = checkedResponseExpiry(bundle.serverExpiresAt, response.metadata.serverExpiresAt);
-      const result = await decryptRequestSchemaEnvelope(response.bytes, keys.schemaKey, bundle.factorMode, bundle.recipientPublicKey, serverExpiresAt, Math.floor(Date.now() / 1_000));
+      const result = await decryptRequestSchemaEnvelope(response.bytes, keys.schemaKey, bundle, serverExpiresAt, Math.floor(Date.now() / 1_000));
       setOpened({ clientNotAfter: result.header.clientNotAfter, digest: result.header.schemaDigest, schema: result.payload, serverExpiresAt, writeToken: encodeBase64Url(keys.writeToken) });
       setState("done");
     } catch (error) { setState(classifyReadFailure(error)); }
@@ -42,8 +58,7 @@ export function WriterPage({ capture }: { readonly capture: FragmentCapture }) {
     setState("working");
     try {
       const exact = await exactEnvelopeForRetry(envelope, async () => {
-        const payload: RequestResponsePayload = { answers: opened.schema.fields.filter((field) => field.type !== "instruction").map((field) => ({ id: field.id, value: answers[field.id] ?? "" })), kind: "request-response", schema: opened.schema };
-        return encodeBase64Url(await sealRequestResponse({ expectedClientNotAfter: opened.clientNotAfter, payload, recipientPublicKey: bundle.recipientPublicKey, requestLocator: bundle.requestLocator, schemaDigest: opened.digest }));
+        return encodeBase64Url(await sealRequestResponse({ bundle, expectedClientNotAfter: opened.clientNotAfter, payload: requestResponse(opened.schema, answers), schemaDigest: opened.digest }));
       });
       if (envelope === null) setEnvelope(exact);
       const bytes = decodeBase64Url(exact);
@@ -52,10 +67,10 @@ export function WriterPage({ capture }: { readonly capture: FragmentCapture }) {
       const response = await client.submitRequest({ envelope: exact, locator: encodeBase64Url(bundle.requestLocator), writeToken: opened.writeToken });
       setReceiptMatch(response.receipt === localBase64);
       setState(response.receipt === localBase64 ? "done" : "unknown");
-    } catch (error) { setState(classifySubmitFailure(error)); }
+    } catch (error) { setState(classifySubmitFailure(error, state)); }
   }
 
-  const answerValidation = opened === null ? { message: "", valid: false } : validateRequestAnswers(opened.schema.fields, answers);
+  const answerValidation = opened === null ? { message: "", valid: false } : validateRequestAnswers(opened.schema, answers);
   const sealed = envelope !== null;
   const started = Object.values(answers).some((value) => value.length > 0);
 
@@ -102,16 +117,8 @@ export function WriterPage({ capture }: { readonly capture: FragmentCapture }) {
             <button className="primary-button full-button" aria-describedby={answerValidation.valid && !confirmed ? "submit-blocked" : undefined} disabled={!answerValidation.valid || !confirmed || state === "working"} onClick={() => { void submit(); }} type="button">{state === "working" ? "Sending…" : envelope === null ? "Send the answer" : "Send the same answer again"}</button>
             {answerValidation.valid && !confirmed ? <p className="blocked-reason" id="submit-blocked">Tick the box above to confirm your answers.</p> : null}
           </div>
-          : <div className="writer-result" ref={result} tabIndex={-1}>
-            {receiptMatch === true ? <StatusMessage tone="success">Answer sent. The person who asked can now open it once. Nothing else is needed from you.</StatusMessage> : null}
-            <div className="fingerprint">
-              <span>Receipt for your answer</span>
-              <strong>{receipt}</strong>
-              <p>{receiptMatch === true ? "Kryptex returned the same receipt as this page computed." : receiptMatch === false ? "Kryptex returned a different receipt. Treat the answer as not confirmed and keep this code." : "The answer is not confirmed yet. Keep this code."} If it matters, compare all 64 characters with the person who asked, another way than the link (a call, for example). A match proves only that you both have the same encrypted answer. It does not prove who wrote it, what it says, or that the service behaved.</p>
-            </div>
-            {state === "unknown" ? <button className="secondary-button" onClick={() => { void submit(); }} type="button">Send the same answer again</button> : null}
-          </div>}
+          : <AnswerResult onResend={() => { void submit(); }} receipt={receipt} receiptMatch={receiptMatch} ref={result} state={state} />}
       </>}
-    <OperationNotice state={state} />
+    {receipt === null ? <OperationNotice action={opened === null ? "open" : "seal"} state={state} /> : null}
   </div>;
 }

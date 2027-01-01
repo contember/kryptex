@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { RequestStatusResponse } from "@kryptex/contracts/api";
 import type { RequestResponsePayload } from "@kryptex/contracts/payloads";
 import { pickupRecoveryForStatus } from "@kryptex/client";
-import { deriveRequestOwnerKeys, encodeBase64Url, equalBytes, openRequestResponse, parseKxr1Header, receiptDisplay } from "@kryptex/crypto";
+import { deriveRequestOwnerKeys, encodeBase64Url, equalBytes, openRequestResponse, parseResponseHeader, receiptDisplay } from "@kryptex/crypto";
 import { useClient } from "../client-context";
 import { artifactUrl, checkedResponseExpiry, consumeBundle, shortenedExpiryRequest, shouldPollRequestStatus } from "../crypto-flow";
 import { describeRequestState, formatExactTime, formatTimeLeft, isSensitiveField } from "../format";
@@ -39,7 +39,7 @@ export function OwnerPage({ capture }: { readonly capture: FragmentCapture }) {
 
   async function credentials() {
     if (bundle?.kind !== 4) throw new Error("Invalid pickup bundle");
-    const keys = await deriveRequestOwnerKeys(bundle.ownerSeed);
+    const keys = await deriveRequestOwnerKeys(bundle.version, bundle.ownerSeed);
     return { keys, locator: encodeBase64Url(bundle.requestLocator), ownerToken: encodeBase64Url(keys.ownerToken) };
   }
 
@@ -65,7 +65,7 @@ export function OwnerPage({ capture }: { readonly capture: FragmentCapture }) {
     const timeout = window.setTimeout(() => { void (async () => {
       if (bundle?.kind !== 4) { setState("unavailable"); return; }
       try {
-        const keys = await deriveRequestOwnerKeys(bundle.ownerSeed);
+        const keys = await deriveRequestOwnerKeys(bundle.version, bundle.ownerSeed);
         const next = await client.requestStatus({ locator: encodeBase64Url(bundle.requestLocator), ownerToken: encodeBase64Url(keys.ownerToken) });
         checkedResponseExpiry(bundle.serverExpiresAt, next.serverExpiresAt);
         setStatus(next);
@@ -87,7 +87,7 @@ export function OwnerPage({ capture }: { readonly capture: FragmentCapture }) {
       if (document.visibilityState !== "visible") return;
       void (async () => {
         try {
-          const keys = await deriveRequestOwnerKeys(bundle.ownerSeed);
+          const keys = await deriveRequestOwnerKeys(bundle.version, bundle.ownerSeed);
           const next = await client.requestStatus({ locator: encodeBase64Url(bundle.requestLocator), ownerToken: encodeBase64Url(keys.ownerToken) });
           checkedResponseExpiry(bundle.serverExpiresAt, next.serverExpiresAt);
           failures = 0;
@@ -134,8 +134,8 @@ export function OwnerPage({ capture }: { readonly capture: FragmentCapture }) {
       dispatched = true;
       const response = await client.pickupRequest({ locator: input.locator, ownerToken: input.ownerToken });
       const serverExpiresAt = checkedResponseExpiry(bundle.serverExpiresAt, response.metadata.serverExpiresAt);
-      const header = parseKxr1Header(response.bytes);
-      const opened = await openRequestResponse({ envelope: response.bytes, expectedClientNotAfter: header.clientNotAfter, hpkeIkm: input.keys.hpkeIkm, nowSeconds: Math.floor(Date.now() / 1_000), requestLocator: bundle.requestLocator, serverExpiresAt });
+      const header = parseResponseHeader(response.bytes);
+      const opened = await openRequestResponse({ envelope: response.bytes, expectedClientNotAfter: header.clientNotAfter, nowSeconds: Math.floor(Date.now() / 1_000), recipientSeed: input.keys.recipientSeed, requestLocator: bundle.requestLocator, serverExpiresAt, version: bundle.version });
       if (encodeBase64Url(opened.receipt) !== response.metadata.receipt || !equalBytes(header.schemaDigest, opened.header.schemaDigest)) throw new Error("Receipt mismatch");
       setPayload(opened.payload);
       setFingerprint(await receiptDisplay(response.bytes));

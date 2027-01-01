@@ -1,4 +1,4 @@
-import { parseKxe1Envelope, parseKxr1Envelope } from "./envelopes.js";
+import { parseKxe1Envelope, parseResponseEnvelope } from "./envelopes.js";
 import {
   DEVICE_QUOTA_PER_DAY,
   DEVICE_QUOTA_WINDOW_HOURS,
@@ -727,7 +727,7 @@ export function parseRequestCreateRequest(value: unknown): RequestCreateRequest 
   );
   const envelope = parseKxe1Envelope(readProperty(object, "envelope", context));
   const clientNotAfter = parseTimestamp(readProperty(object, "clientNotAfter", context), `${context}.clientNotAfter`);
-  if (envelope.contentMode !== 2 || envelope.clientNotAfter !== clientNotAfter || envelope.maxRetrievals !== 0) {
+  if (envelope.contentMode === 1 || envelope.clientNotAfter !== clientNotAfter || envelope.maxRetrievals !== 0) {
     throw new ContractValidationError("request create request does not match its KXE1 header");
   }
   return {
@@ -802,7 +802,7 @@ export function parseRequestWriteRequestJson(text: string): RequestWriteRequest 
 export function parseRequestSubmitRequest(value: unknown): RequestSubmitRequest {
   const context = "request submit request";
   const object = expectExactObject(value, ["envelope", "locator", "writeToken"], context);
-  const envelope = parseKxr1Envelope(readProperty(object, "envelope", context));
+  const envelope = parseResponseEnvelope(readProperty(object, "envelope", context));
   return {
     envelope: envelope.encoded,
     locator: parseLocator(readProperty(object, "locator", context), `${context}.locator`),

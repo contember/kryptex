@@ -2,10 +2,11 @@ import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import { ApiFailure, pickupRecoveryForStatus, reconcileRequestCreation } from "@kryptex/client";
 import type { RequestState } from "@kryptex/contracts/api";
-import type { RequestSchemaField, RequestSchemaPayload } from "@kryptex/contracts/payloads";
+import { REQUEST_SCHEMA_KIND, type RequestSchemaField, type RequestSchemaPayload } from "@kryptex/contracts/payloads";
+import { CURRENT_REQUEST_VERSION, type RequestVersion } from "@kryptex/contracts/protocol";
 import {
   decodeBase64Url,
-  deriveHpkeKeyPair,
+  deriveRecipientKeyPair,
   deriveRequestOwnerKeys,
   deriveRequestWriteKeys,
   encodeBase64Url,
@@ -15,7 +16,7 @@ import {
   KryptexCryptoError,
   openRequestResponse,
   parseKxe1Header,
-  parseKxr1Header,
+  parseResponseHeader,
   randomBytes,
   receiptDisplay
 } from "@kryptex/crypto";
@@ -51,7 +52,7 @@ function failed(context: FlowContext, record: RequestRecord, error: ErrorCode): 
   return errorOutcome(record.handle, error);
 }
 
-export function schemaPayload(record: Pick<RequestRecord, "fields" | "title">, publicKey: Uint8Array): RequestSchemaPayload {
+export function schemaPayload(record: Pick<RequestRecord, "fields" | "title">, version: RequestVersion, publicKey: Uint8Array): RequestSchemaPayload {
   const fields: RequestSchemaField[] = record.fields.map((entry) => ({
     help: entry.help,
     id: entry.id,
@@ -59,26 +60,28 @@ export function schemaPayload(record: Pick<RequestRecord, "fields" | "title">, p
     required: entry.required,
     type: entry.type
   }));
-  return { fields, kind: "request-schema", recipientPublicKey: encodeBase64Url(publicKey), title: record.title };
+  return { fields, kind: REQUEST_SCHEMA_KIND[version], recipientPublicKey: encodeBase64Url(publicKey), title: record.title };
 }
 
-async function ownerToken(request: Pick<CreatedRequest, "ownerSeed">): Promise<string> {
-  return encodeBase64Url((await deriveRequestOwnerKeys(decodeBase64Url(request.ownerSeed))).ownerToken);
+async function ownerToken(request: Pick<CreatedRequest, "ownerSeed" | "protocolVersion">): Promise<string> {
+  return encodeBase64Url((await deriveRequestOwnerKeys(request.protocolVersion, decodeBase64Url(request.ownerSeed))).ownerToken);
 }
 
 export async function writeUrl(origin: string, request: CreatedRequest): Promise<string> {
-  const owner = await deriveRequestOwnerKeys(decodeBase64Url(request.ownerSeed));
-  const pair = await deriveHpkeKeyPair(owner.hpkeIkm);
-  const bundle = encodeBundle({
+  const common = {
     factorMode: 0,
     kind: 3,
-    recipientPublicKey: pair.publicKey,
     requestLocator: decodeBase64Url(request.locator),
     salt: new Uint8Array(16),
     serverExpiresAt: request.serverExpiresAt,
     writeSeed: decodeBase64Url(request.writeSeed)
-  });
-  return `${origin}/r#${bundle}`;
+  } as const;
+  if (request.protocolVersion === 2) {
+    return `${origin}/r#${encodeBundle({ ...common, schemaDigest: decodeBase64Url(request.schemaDigest), version: 2 })}`;
+  }
+  const owner = await deriveRequestOwnerKeys(1, decodeBase64Url(request.ownerSeed));
+  const { publicKey } = await deriveRecipientKeyPair(1, owner.recipientSeed);
+  return `${origin}/r#${encodeBundle({ ...common, recipientPublicKey: publicKey, version: 1 })}`;
 }
 
 async function waitingOutcome(record: RequestRecord, request: CreatedRequest, exitCode: 3 | 4): Promise<Outcome> {
@@ -150,18 +153,19 @@ async function deliver(context: FlowContext, record: RequestRecord, values: Read
 
 /** Opens the stored answer with the stored owner seed and maps it by the stored field IDs, never by returned labels. */
 async function openAnswer(context: FlowContext, record: RequestRecord, request: CreatedRequest, response: Uint8Array): Promise<ReadonlyMap<string, string>> {
-  const header = parseKxr1Header(response);
+  const header = parseResponseHeader(response);
   if (header.clientNotAfter !== request.clientNotAfter || !equalBytes(header.schemaDigest, decodeBase64Url(request.schemaDigest))) {
     throw new CliError("answer_invalid");
   }
-  const owner = await deriveRequestOwnerKeys(decodeBase64Url(request.ownerSeed));
+  const owner = await deriveRequestOwnerKeys(request.protocolVersion, decodeBase64Url(request.ownerSeed));
   const opened = await openRequestResponse({
     envelope: response,
     expectedClientNotAfter: request.clientNotAfter,
-    hpkeIkm: owner.hpkeIkm,
     nowSeconds: nowSeconds(context),
+    recipientSeed: owner.recipientSeed,
     requestLocator: decodeBase64Url(request.locator),
-    serverExpiresAt: request.serverExpiresAt
+    serverExpiresAt: request.serverExpiresAt,
+    version: request.protocolVersion
   });
   const values = new Map<string, string>();
   for (const entry of record.fields) {
@@ -181,16 +185,17 @@ function terminalError(state: RequestState): ErrorCode {
 }
 
 async function buildAttempt(record: RequestRecord, serverTime: number): Promise<RequestAttempt> {
+  const protocolVersion = CURRENT_REQUEST_VERSION;
   const locator = randomBytes(16);
   const writeSeed = randomBytes(32);
   const ownerSeed = randomBytes(32);
-  const [writeKeys, ownerKeys] = await Promise.all([deriveRequestWriteKeys(writeSeed, 0), deriveRequestOwnerKeys(ownerSeed)]);
-  const pair = await deriveHpkeKeyPair(ownerKeys.hpkeIkm);
+  const [writeKeys, ownerKeys] = await Promise.all([deriveRequestWriteKeys(protocolVersion, writeSeed, 0), deriveRequestOwnerKeys(protocolVersion, ownerSeed)]);
+  const pair = await deriveRecipientKeyPair(protocolVersion, ownerKeys.recipientSeed);
   const clientNotAfter = serverTime + record.ttl;
   const envelope = await encryptRequestSchemaEnvelope({
     clientNotAfter,
     factorMode: 0,
-    payload: schemaPayload(record, pair.publicKey),
+    payload: schemaPayload(record, protocolVersion, pair.publicKey),
     schemaKey: writeKeys.schemaKey
   });
   return {
@@ -199,6 +204,7 @@ async function buildAttempt(record: RequestRecord, serverTime: number): Promise<
     envelope: encodeBase64Url(envelope),
     locator: encodeBase64Url(locator),
     ownerSeed: encodeBase64Url(ownerSeed),
+    protocolVersion,
     schemaDigest: encodeBase64Url(parseKxe1Header(envelope).schemaDigest),
     settleNotAfter: serverTime + 60,
     writeSeed: encodeBase64Url(writeSeed)
@@ -210,6 +216,7 @@ function createdFromAttempt(attempt: RequestAttempt, serverExpiresAt: number): C
     clientNotAfter: attempt.clientNotAfter,
     locator: attempt.locator,
     ownerSeed: attempt.ownerSeed,
+    protocolVersion: attempt.protocolVersion,
     schemaDigest: attempt.schemaDigest,
     serverExpiresAt,
     writeSeed: attempt.writeSeed
@@ -275,7 +282,7 @@ export async function advanceRequest(context: FlowContext, initial: RequestRecor
             ownerToken: await ownerToken(attempt),
             settleNotAfter: attempt.settleNotAfter,
             ttlSeconds: record.ttl,
-            writeToken: encodeBase64Url((await deriveRequestWriteKeys(decodeBase64Url(attempt.writeSeed), 0)).writeToken)
+            writeToken: encodeBase64Url((await deriveRequestWriteKeys(attempt.protocolVersion, decodeBase64Url(attempt.writeSeed), 0)).writeToken)
           }, phase.permit);
           record = save(context, withPhase(record, { name: "waiting", reported: false, request: createdFromAttempt(attempt, created.serverExpiresAt) }));
         } catch (error) {
@@ -285,7 +292,9 @@ export async function advanceRequest(context: FlowContext, initial: RequestRecor
             if (outcome !== null) return outcome;
             break;
           }
-          const transient = transientError(error);
+          // A service without version 2 answers this, and so does one that finds `settleNotAfter` stale. Either way the permit is unspent and a retry builds a fresh attempt.
+          const unsupported = error instanceof ApiFailure && error.code === "invalid_request";
+          const transient = unsupported ? new CliError("protocol_unsupported") : transientError(error);
           if (transient.code === "unavailable") return failed(context, record, "unavailable");
           save(context, withPhase(record, { attempt: null, name: "creating", permit: phase.permit }));
           throw transient;

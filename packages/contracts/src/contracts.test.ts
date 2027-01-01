@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
+import v2Vectors from "../../../vectors/v2/request.json";
 import jcsVectors from "../../../vectors/v1/jcs.json";
 import {
   parseCreatePermitRequestJson,
@@ -34,6 +35,19 @@ describe("canonical payload contracts", () => {
     expect(serializeCanonicalPayload(sendFields)).toBe(vectorCanonicalJson("send-fields"));
     expect(serializeCanonicalPayload(schema)).toBe(vectorCanonicalJson("request-schema"));
     expect(serializeCanonicalPayload(response)).toBe(vectorCanonicalJson("request-response"));
+  });
+
+  test("parses the version 2 schema and ties the key length to its kind", () => {
+    const schema = parseRequestSchemaPayload(JSON.parse(v2Vectors.schemaJcs));
+    expect(schema.kind).toBe("request-schema-v2");
+    expect(serializeCanonicalPayload(schema)).toBe(v2Vectors.schemaJcs);
+    expect(serializeCanonicalPayload(parseRequestResponsePayload(JSON.parse(v2Vectors.responseJcs), schema))).toBe(v2Vectors.responseJcs);
+
+    const v1Schema = parseRequestSchemaPayload(vectorObject("request-schema"));
+    expect(() => parseRequestSchemaPayload({ ...schema, kind: "request-schema" })).toThrow();
+    expect(() => parseRequestSchemaPayload({ ...v1Schema, kind: "request-schema-v2" })).toThrow();
+    expect(() => parseRequestSchemaPayload({ ...schema, kind: "request-schema-v3" })).toThrow();
+    expect(() => parseRequestResponsePayload(JSON.parse(v2Vectors.responseJcs), v1Schema)).toThrow();
   });
 
   test("rejects extra fields and invalid answer ordering", () => {

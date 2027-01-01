@@ -4,7 +4,7 @@ Status: draft specification for the first CLI release.
 
 The CLI lets an AI coding agent obtain secrets from a person, or send secrets to a person, through a deployed Kryptex service without the secret values entering the agent's context. The agent runs shell commands. Anything a command prints becomes part of the agent's transcript, which may reach the model provider and its logs.
 
-The CLI is a native Kryptex client. It uses protocol version 1 unchanged: the same key schedules, bundles, envelopes, payloads, and test vectors as the web client. It talks to the service through the native-client mode of the HTTP API and obtains creation permits through a device grant, created once per machine and origin by a device pairing in the browser; both are defined in the [HTTP API](api-v1.md).
+The CLI is a native Kryptex client. It uses the same key schedules, bundles, envelopes, payloads, and test vectors as the web client: [protocol version 1](./protocol-v1.md) for sends and [version 2](./protocol-v2.md) for new requests. It talks to the service through the native-client mode of the HTTP API and obtains creation permits through a device grant, created once per machine and origin by a device pairing in the browser; both are defined in the [HTTP API](api-v1.md).
 
 ## Security boundary
 
@@ -14,7 +14,7 @@ Within that boundary the CLI guarantees:
 
 - Request answers, the pickup bundle, a request's owner and decryption material, a send's second key, and its management link never appear on standard output or standard error. The recipient link of a link-only send does appear, and opens the secret by itself; see below.
 - Every output is a fixed-shape JSON document built from an allowlist of fields. Errors are fixed codes with fixed messages. Exceptions, HTTP bodies, parsed state, payloads, and file contents are never printed.
-- The service receives only what protocol version 1 permits: derived capabilities, encrypted envelopes, and policy metadata. Local target names, file paths, and commands never leave the machine.
+- The service receives only what the protocol permits: derived capabilities, encrypted envelopes, and policy metadata. Local target names, file paths, and commands never leave the machine.
 
 What the agent does see, by design:
 
@@ -122,7 +122,7 @@ Output shapes:
 
 A pending pairing reports the same `pair` output with exit 4. The pairing link carries no code: the person types `userCode` on the page. A waiting request repeats `writeUrl` with exit 4, so an agent that lost the first output can still hand the link over. `expiresAt` in `list` is `null` until the resource exists.
 
-`receipt` is the 64-digit display form of the `KXR1` receipt digest. Error codes are listed in [Errors](#errors).
+`receipt` is the 64-digit display form of the answer envelope's receipt digest (`KXR1` or `KXR2`). Error codes are listed in [Errors](#errors).
 
 ## Operation state
 
@@ -154,15 +154,17 @@ pairing → minting → creating → waiting → picking → received → delive
 | --- | --- | --- |
 | `pairing` | Device pairing: device locator, device token, user code, requested lifetime. Legacy one-permit pairing: poll token, user code. | Polls redeem. A single-permit approval stores the permit and moves to `creating`. A device approval writes the device file and moves to `minting`. Local expiry alone does not end a pairing, because the service keeps an approved pairing redeemable for longer: `wait` redeems at least once and starts a fresh device pairing, returning the new pairing action, only when the service answers with the generic unavailable response. A device approval that finds a usable device file for another grant keeps that file, revokes the new grant with its device token, and mints with the existing grant. Records written by an earlier CLI finish through the legacy pairing. A service that answers the device pairing start with `invalid_request` predates device grants; the CLI then starts a legacy one-permit pairing. |
 | `minting` | Request ID, time it was recorded. | Written before the mint POST. A permit moves to `creating`. A lost response retries with the same request ID within 90 seconds of recording it, inside the service's 120-second replay window; after that, a fresh request ID replaces it, because the service rejects an older ID with `creation_permit_required`. `creation_permit_required` mints again with a fresh request ID. `quota_exhausted` keeps the state. The generic unavailable response deletes the device file and starts a device pairing. |
-| `creating` | Permit, `R`, `W`, `O`, schema bytes, envelope, attempt ID, `settleNotAfter`, `clientNotAfter`. | Written before the create POST. On success, moves to `waiting`. After an ambiguous or interrupted create, reconciles through owner status exactly as product flows require; definitive absence discards the seeds and creates again with the same permit. A timeout during reconciliation keeps the attempt and exits 4 with state `creating`. A `creation_permit_required` response, from permit status or creation, moves to `minting` with a fresh request ID when a device file exists, and otherwise starts a device pairing. |
-| `waiting` | `R`, `W`, `O`, schema digest, `clientNotAfter`, `serverExpiresAt`, field mapping. | The first transition into `waiting` returns `hand_over_write_link` with exit 3. Later calls poll owner status with backoff from 2 to 15 seconds. `submitted` moves to `picking`. Terminal states end the operation. |
+| `creating` | Permit, protocol version, `R`, `W`, `O`, schema bytes, envelope, attempt ID, `settleNotAfter`, `clientNotAfter`. | Written before the create POST. On success, moves to `waiting`. After an ambiguous or interrupted create, reconciles through owner status exactly as product flows require; definitive absence discards the seeds and creates again with the same permit. A timeout during reconciliation keeps the attempt and exits 4 with state `creating`. A `creation_permit_required` response, from permit status or creation, moves to `minting` with a fresh request ID when a device file exists, and otherwise starts a device pairing. An `invalid_request` response discards the seeds, keeps the permit, and reports `protocol_unsupported`. |
+| `waiting` | Protocol version, `R`, `W`, `O`, schema digest, `clientNotAfter`, `serverExpiresAt`, field mapping. | The first transition into `waiting` returns `hand_over_write_link` with exit 3. Later calls poll owner status with backoff from 2 to 15 seconds. `submitted` moves to `picking`. Terminal states end the operation. |
 | `picking` | As `waiting`. | Written before the pickup POST. First preflights the output target. A lost pickup response queries owner status: `submitted` permits one more pickup, `picked_up` ends with `pickup_lost`. |
-| `received` | `O`, `R`, exact `KXR1` bytes, schema digest, `clientNotAfter`, mapping. | Written after the full response is received and before decryption. Decrypts, verifies, and writes the output. An output failure keeps this state so that `wait` can retry after the cause is fixed. |
+| `received` | Protocol version, `O`, `R`, exact answer-envelope bytes, schema digest, `clientNotAfter`, mapping. | Written after the full response is received and before decryption. Decrypts, verifies, and writes the output. An output failure keeps this state so that `wait` can retry after the cause is fixed. |
 | `delivered` | None. | Completion record: handle, kind, target metadata, keys, and receipt. Repeated `wait` reprints the result. |
 
-Before a completion record replaces a sensitive record, the output has been written and synced. An unavoidable window remains between the service committing `picked_up` and the CLI durably storing the `KXR1` bytes; a crash inside it loses the answer, and the CLI reports `pickup_lost`.
+Before a completion record replaces a sensitive record, the output has been written and synced. An unavoidable window remains between the service committing `picked_up` and the CLI durably storing the answer bytes; a crash inside it loses the answer, and the CLI reports `pickup_lost`.
 
-The CLI verifies a received answer against the locally stored request, not only against server behaviour. It requires the `KXR1` `clientNotAfter` and schema digest to equal the stored values, opens the envelope with the stored owner seed and locator, requires the embedded schema digest and public key to match, and maps answers by the stored protocol field IDs. Labels returned in the payload are never used for mapping.
+The CLI verifies a received answer against the locally stored request, not only against server behaviour. It requires the envelope to have the stored protocol version, its `clientNotAfter` and schema digest to equal the stored values, opens the envelope with the stored owner seed and locator, requires the embedded schema digest and public key to match, and maps answers by the stored protocol field IDs. Labels returned in the payload are never used for mapping.
+
+A CLI that predates version 2 records no protocol version. Once such a record holds a create attempt or a created request, that request is version 1, and the CLI finishes it as version 1. A record that has not reached an attempt yet creates a version 2 request.
 
 ### Send lifecycle
 
@@ -260,6 +262,7 @@ A zero exit code completes the operation. A non-zero exit code or a failure to s
 | `exec_failed` | yes | The command failed to start or exited with a non-zero code. |
 | `handoff_failed` | yes | The hand-off file could not be written. |
 | `state_invalid` | no | The state record is missing or failed strict parsing. |
+| `protocol_unsupported` | yes | The service answered `invalid_request` to a new request. Most likely it predates protocol version 2. A create that arrives with less than 15 seconds of its settlement window left gets the same answer, and the next `wait` then succeeds. The permit is unspent and the operation stays in `creating` without an attempt. The CLI never falls back to version 1. |
 | `internal` | no | An unexpected failure. No detail is printed. |
 
 ## Agent instructions

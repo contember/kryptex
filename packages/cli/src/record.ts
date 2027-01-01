@@ -1,5 +1,5 @@
 import type { RequestFieldType } from "@kryptex/contracts/payloads";
-import { DEFAULT_DEVICE_GRANT_DAYS, isDeviceGrantDays, isTtlSeconds, type DeviceGrantDays, type TtlSeconds } from "@kryptex/contracts/protocol";
+import { DEFAULT_DEVICE_GRANT_DAYS, isDeviceGrantDays, isTtlSeconds, type DeviceGrantDays, type RequestVersion, type TtlSeconds } from "@kryptex/contracts/protocol";
 import type { ErrorCode } from "./errors.js";
 import {
   arrayValue,
@@ -60,6 +60,7 @@ export interface RequestAttempt {
   readonly envelope: string;
   readonly locator: string;
   readonly ownerSeed: string;
+  readonly protocolVersion: RequestVersion;
   readonly schemaDigest: string;
   readonly settleNotAfter: number;
   readonly writeSeed: string;
@@ -69,6 +70,7 @@ export interface CreatedRequest {
   readonly clientNotAfter: number;
   readonly locator: string;
   readonly ownerSeed: string;
+  readonly protocolVersion: RequestVersion;
   readonly schemaDigest: string;
   readonly serverExpiresAt: number;
   readonly writeSeed: string;
@@ -160,7 +162,7 @@ export type OperationRecord = RequestRecord | SendRecord;
 
 const ERROR_CODES: readonly ErrorCode[] = [
   "busy", "network", "rate_limited", "quota_exhausted", "unavailable", "expired", "revoked", "pickup_lost", "answer_invalid", "target_invalid",
-  "env_file_conflict", "env_value_unrepresentable", "source_invalid", "exec_failed", "handoff_failed", "state_invalid", "internal"
+  "env_file_conflict", "env_value_unrepresentable", "source_invalid", "exec_failed", "handoff_failed", "state_invalid", "protocol_unsupported", "internal"
 ];
 const FIELD_TYPES: readonly RequestFieldType[] = ["secret", "text", "long-secret", "long-text", "instruction"];
 
@@ -212,15 +214,27 @@ function parseAuthorizationPhase(value: unknown, name: AuthorizationPhase["name"
   return { name, requestId, requestedAt: integerValue(field(object, "requestedAt"), "requestedAt") };
 }
 
+/** Requests recorded before protocol version 2 have no `protocolVersion`; every one of them is version 1. */
+function hasProtocolVersion(value: unknown): boolean {
+  return typeof value === "object" && value !== null && "protocolVersion" in value;
+}
+
+function requestVersion(value: unknown): RequestVersion {
+  if (value !== 1 && value !== 2) throw new ShapeError("protocolVersion");
+  return value;
+}
+
 function parseRequestAttempt(value: unknown): RequestAttempt {
+  const versioned = hasProtocolVersion(value);
   const keys = ["attemptId", "clientNotAfter", "envelope", "locator", "ownerSeed", "schemaDigest", "settleNotAfter", "writeSeed"];
-  const object = exactObject(value, keys, "request attempt");
+  const object = exactObject(value, versioned ? [...keys, "protocolVersion"] : keys, "request attempt");
   return {
     attemptId: base64UrlValue(field(object, "attemptId"), 16, "attemptId"),
     clientNotAfter: integerValue(field(object, "clientNotAfter"), "clientNotAfter"),
     envelope: base64UrlText(field(object, "envelope"), "envelope"),
     locator: base64UrlValue(field(object, "locator"), 16, "locator"),
     ownerSeed: base64UrlValue(field(object, "ownerSeed"), 32, "ownerSeed"),
+    protocolVersion: versioned ? requestVersion(field(object, "protocolVersion")) : 1,
     schemaDigest: base64UrlValue(field(object, "schemaDigest"), 32, "schemaDigest"),
     settleNotAfter: integerValue(field(object, "settleNotAfter"), "settleNotAfter"),
     writeSeed: base64UrlValue(field(object, "writeSeed"), 32, "writeSeed")
@@ -228,11 +242,14 @@ function parseRequestAttempt(value: unknown): RequestAttempt {
 }
 
 function parseCreatedRequest(value: unknown): CreatedRequest {
-  const object = exactObject(value, ["clientNotAfter", "locator", "ownerSeed", "schemaDigest", "serverExpiresAt", "writeSeed"], "request");
+  const versioned = hasProtocolVersion(value);
+  const keys = ["clientNotAfter", "locator", "ownerSeed", "schemaDigest", "serverExpiresAt", "writeSeed"];
+  const object = exactObject(value, versioned ? [...keys, "protocolVersion"] : keys, "request");
   return {
     clientNotAfter: integerValue(field(object, "clientNotAfter"), "clientNotAfter"),
     locator: base64UrlValue(field(object, "locator"), 16, "locator"),
     ownerSeed: base64UrlValue(field(object, "ownerSeed"), 32, "ownerSeed"),
+    protocolVersion: versioned ? requestVersion(field(object, "protocolVersion")) : 1,
     schemaDigest: base64UrlValue(field(object, "schemaDigest"), 32, "schemaDigest"),
     serverExpiresAt: integerValue(field(object, "serverExpiresAt"), "serverExpiresAt"),
     writeSeed: base64UrlValue(field(object, "writeSeed"), 32, "writeSeed")

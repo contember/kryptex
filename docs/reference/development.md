@@ -100,7 +100,7 @@ bun run build
 
 On a machine shared with other jobs, wrap these commands in whatever CPU limiter you use; nothing in the repository requires one.
 
-`check:vectors` installs the separately pinned vector-tool dependencies before validating the frozen version 1 vectors. The Worker build is a Wrangler dry run; it does not deploy.
+`check:vectors` installs the separately pinned vector-tool dependencies before validating the frozen version 1 and version 2 vectors. The Worker build is a Wrangler dry run; it does not deploy.
 
 ## Production prerequisites
 

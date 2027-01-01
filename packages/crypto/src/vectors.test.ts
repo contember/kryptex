@@ -7,6 +7,7 @@ import jcsVectors from "../../../vectors/v1/jcs.json";
 import keyVectors from "../../../vectors/v1/key-schedules.json";
 import negativeVectors from "../../../vectors/v1/negative.json";
 import serverVectors from "../../../vectors/v1/server-tags.json";
+import type { FactorMode } from "@kryptex/contracts/protocol";
 import {
   decodeBase64Url,
   decodeBundle,
@@ -20,9 +21,9 @@ import {
   deriveCapabilityTag,
   deriveCreatePermitKeys,
   deriveCreatePermitSeed,
-  deriveHpkeKeyPair,
   derivePassphraseFactor,
   deriveRateLimitTag,
+  deriveRecipientKeyPair,
   deriveRequestOwnerKeys,
   deriveRequestWriteKeys,
   deriveSendKeys,
@@ -33,7 +34,7 @@ import {
   encryptSendEnvelope,
   openRequestResponse,
   parseKxe1Header,
-  parseKxr1Header,
+  parseResponseHeader,
   receiptBase64Url,
   receiptDisplay,
   sealRequestResponse,
@@ -41,10 +42,12 @@ import {
   sha256,
   strictUtf8,
   type EncryptSendOptions,
+  type OpenResponseOptions,
+  type RequestWriteBundle,
   utf8
 } from "./index.js";
 import { encryptRequestSchemaEnvelopeWithTestNonce, encryptSendEnvelopeWithTestNonce } from "./kxe1.js";
-import { sealRequestResponseWithTestEntropy } from "./kxr1.js";
+import { sealRequestResponseWithTestEntropy } from "./kxr.js";
 
 function fromHex(value: string): Uint8Array<ArrayBuffer> {
   if (value.length % 2 !== 0) throw new Error("invalid test hex");
@@ -61,6 +64,13 @@ function hex(value: Uint8Array): string {
 
 function pattern(offset: number, length: number): Uint8Array<ArrayBuffer> {
   return Uint8Array.from({ length }, (_, index) => (offset + index) & 0xff);
+}
+
+function writeBundle(factorMode: FactorMode): RequestWriteBundle {
+  const id = ["request-write-none", "request-write-passphrase", "request-write-random-factor"][factorMode];
+  const bundle = decodeBundle(bundleVectors.bundles.find((candidate) => candidate.id === id)?.base64url ?? "");
+  if (bundle.kind !== 3) throw new Error("wrong write bundle fixture");
+  return bundle;
 }
 
 function payloadJcs(id: string): string {
@@ -122,13 +132,13 @@ describe("factor and key schedules", () => {
     }
     for (const fixture of keyVectors.request) {
       if (fixture.factorMode !== 0 && fixture.factorMode !== 1 && fixture.factorMode !== 2) throw new Error("bad vector mode");
-      const writeKeys = await deriveRequestWriteKeys(writeSeed, fixture.factorMode, fromHex(fixture.factorHex));
-      const ownerKeys = await deriveRequestOwnerKeys(ownerSeed);
-      const hpke = await deriveHpkeKeyPair(ownerKeys.hpkeIkm);
+      const writeKeys = await deriveRequestWriteKeys(1, writeSeed, fixture.factorMode, fromHex(fixture.factorHex));
+      const ownerKeys = await deriveRequestOwnerKeys(1, ownerSeed);
+      const hpke = await deriveRecipientKeyPair(1, ownerKeys.recipientSeed);
       expect(hex(writeKeys.schemaKey)).toBe(fixture.schemaKeyHex);
       expect(encodeBase64Url(writeKeys.writeToken)).toBe(fixture.writeTokenBase64url);
       expect(encodeBase64Url(ownerKeys.ownerToken)).toBe(fixture.ownerTokenBase64url);
-      expect(hex(ownerKeys.hpkeIkm)).toBe(fixture.hpkeIkmHex);
+      expect(hex(ownerKeys.recipientSeed)).toBe(fixture.hpkeIkmHex);
       expect(hex(hpke.privateKey)).toBe(fixture.recipientPrivateKeyHex);
       expect(encodeBase64Url(hpke.publicKey)).toBe(fixture.recipientPublicKeyBase64url);
     }
@@ -226,8 +236,7 @@ describe("encrypted envelopes", () => {
         const result = await decryptRequestSchemaEnvelope(
           envelope,
           fromHex(key.schemaKeyHex),
-          fixture.factorMode,
-          decodeBase64Url(key.recipientPublicKeyBase64url),
+          writeBundle(fixture.factorMode),
           1800003600,
           1800000000
         );
@@ -246,14 +255,15 @@ describe("encrypted envelopes", () => {
   test("opens KXR1 and matches receipt vectors", async () => {
     const fixture = envelopeVectors.kxr1;
     const envelope = decodeBase64Url(fixture.envelopeBase64url);
-    expect(parseKxr1Header(envelope).ciphertextLength).toBe(fixture.ciphertextLength);
+    expect(parseResponseHeader(envelope).ciphertextLength).toBe(fixture.ciphertextLength);
     const opened = await openRequestResponse({
       envelope,
       expectedClientNotAfter: fixture.clientNotAfter,
-      hpkeIkm: fromHex(keyVectors.request[0]?.hpkeIkmHex ?? ""),
+      recipientSeed: fromHex(keyVectors.request[0]?.hpkeIkmHex ?? ""),
       nowSeconds: 1800000000,
       requestLocator: fromHex(keyVectors.requestLocatorHex),
-      serverExpiresAt: 1800003600
+      serverExpiresAt: 1800003600,
+      version: 1
     });
     expect(opened.payload).toEqual(jcsVectors.payloads.find((candidate) => candidate.id === "request-response")?.object);
     expect(await receiptBase64Url(envelope)).toBe(fixture.receiptBase64url);
@@ -263,8 +273,7 @@ describe("encrypted envelopes", () => {
     const rebuilt = await sealRequestResponseWithTestEntropy({
       expectedClientNotAfter: fixture.clientNotAfter,
       payload: response,
-      recipientPublicKey: decodeBase64Url(keyVectors.request[0]?.recipientPublicKeyBase64url ?? ""),
-      requestLocator: fromHex(keyVectors.requestLocatorHex),
+      bundle: writeBundle(0),
       schemaDigest: fromHex(fixture.schemaDigestHex)
     }, fromHex(fixture.hpkeEphemeralIkmHex), (length) => pattern(fixture.padding.offset, length));
     expect(encodeBase64Url(rebuilt)).toBe(fixture.envelopeBase64url);
@@ -272,23 +281,23 @@ describe("encrypted envelopes", () => {
 
   test("round-trips a fresh KXR1 context and rejects authenticated mismatches", async () => {
     const fixture = envelopeVectors.kxr1;
-    const hpkeIkm = fromHex(keyVectors.request[0]?.hpkeIkmHex ?? "");
+    const recipientSeed = fromHex(keyVectors.request[0]?.hpkeIkmHex ?? "");
     const locator = fromHex(keyVectors.requestLocatorHex);
     const response = decodeRequestResponsePayload(utf8(payloadJcs("request-response")));
     const envelope = await sealRequestResponse({
       expectedClientNotAfter: fixture.clientNotAfter,
       payload: response,
-      recipientPublicKey: decodeBase64Url(keyVectors.request[0]?.recipientPublicKeyBase64url ?? ""),
-      requestLocator: locator,
+      bundle: writeBundle(0),
       schemaDigest: fromHex(fixture.schemaDigestHex)
     });
     const opened = await openRequestResponse({
       envelope,
       expectedClientNotAfter: fixture.clientNotAfter,
-      hpkeIkm,
+      recipientSeed,
       nowSeconds: 1800000000,
       requestLocator: locator,
-      serverExpiresAt: 1800003600
+      serverExpiresAt: 1800003600,
+      version: 1
     });
     expect(opened.payload).toEqual(response);
 
@@ -298,19 +307,20 @@ describe("encrypted envelopes", () => {
     tamperedCiphertext[tamperedCiphertext.length - 1] = (tamperedCiphertext[tamperedCiphertext.length - 1] ?? 0) ^ 1;
     const wrongLocator = locator.slice();
     wrongLocator[0] = (wrongLocator[0] ?? 0) ^ 1;
-    const wrongKey = hpkeIkm.slice();
+    const wrongKey = recipientSeed.slice();
     wrongKey[0] = (wrongKey[0] ?? 0) ^ 1;
-    const base = {
+    const base: Omit<OpenResponseOptions, "envelope"> = {
       expectedClientNotAfter: fixture.clientNotAfter,
-      hpkeIkm,
+      recipientSeed,
       nowSeconds: 1800000000,
       requestLocator: locator,
-      serverExpiresAt: 1800003600
+      serverExpiresAt: 1800003600,
+      version: 1
     };
     await expect(openRequestResponse({ ...base, envelope: tamperedAad })).rejects.toThrow();
     await expect(openRequestResponse({ ...base, envelope: tamperedCiphertext })).rejects.toThrow();
     await expect(openRequestResponse({ ...base, envelope, requestLocator: wrongLocator })).rejects.toThrow();
-    await expect(openRequestResponse({ ...base, envelope, hpkeIkm: wrongKey })).rejects.toThrow();
+    await expect(openRequestResponse({ ...base, envelope, recipientSeed: wrongKey })).rejects.toThrow();
     await expect(openRequestResponse({ ...base, envelope, expectedClientNotAfter: fixture.clientNotAfter + 1 })).rejects.toMatchObject({ code: "context_mismatch" });
   });
 
@@ -341,17 +351,17 @@ describe("encrypted envelopes", () => {
     const responsePayload = decodeRequestResponsePayload(utf8(payloadJcs("request-response")));
     const sealBase = {
       payload: responsePayload,
-      recipientPublicKey: decodeBase64Url(keyVectors.request[0]?.recipientPublicKeyBase64url ?? ""),
-      requestLocator: fromHex(keyVectors.requestLocatorHex),
+      bundle: writeBundle(0),
       schemaDigest: fromHex(envelopeVectors.kxr1.schemaDigestHex)
     };
-    const responseBase = {
+    const responseBase: OpenResponseOptions = {
       envelope: responseEnvelope,
       expectedClientNotAfter: envelopeVectors.kxr1.clientNotAfter,
-      hpkeIkm: fromHex(keyVectors.request[0]?.hpkeIkmHex ?? ""),
+      recipientSeed: fromHex(keyVectors.request[0]?.hpkeIkmHex ?? ""),
       nowSeconds: 1800000000,
       requestLocator: fromHex(keyVectors.requestLocatorHex),
-      serverExpiresAt: 1800003600
+      serverExpiresAt: 1800003600,
+      version: 1
     };
     for (const invalid of [Number.NaN, Number.POSITIVE_INFINITY, -1, Number.MAX_SAFE_INTEGER + 1]) {
       await expect(sealRequestResponse({ ...sealBase, expectedClientNotAfter: invalid })).rejects.toMatchObject({ code: "invalid_timestamp" });
@@ -361,7 +371,7 @@ describe("encrypted envelopes", () => {
     }
     await expect(openRequestResponse({ ...responseBase, serverExpiresAt: Number.MAX_SAFE_INTEGER })).resolves.toBeDefined();
     const maximumEnvelope = await sealRequestResponse({ ...sealBase, expectedClientNotAfter: Number.MAX_SAFE_INTEGER });
-    expect(parseKxr1Header(maximumEnvelope).clientNotAfter).toBe(Number.MAX_SAFE_INTEGER);
+    expect(parseResponseHeader(maximumEnvelope).clientNotAfter).toBe(Number.MAX_SAFE_INTEGER);
     await expect(openRequestResponse({
       ...responseBase,
       envelope: maximumEnvelope,
@@ -409,14 +419,13 @@ describe("encrypted envelopes", () => {
           await expect(decryptRequestSchemaEnvelope(
             envelope,
             fromHex(keyVectors.request[0]?.schemaKeyHex ?? ""),
-            header.factorMode,
-            decodeBase64Url(keyVectors.request[0]?.recipientPublicKeyBase64url ?? ""),
+            writeBundle(header.factorMode),
             1800003600,
             1800000000
           ), fixture.id).rejects.toThrow();
         }
       }
-      if (fixture.id.startsWith("kxr-")) expect(() => parseKxr1Header(decodeBase64Url(fixture.valueBase64url)), fixture.id).toThrow();
+      if (fixture.id.startsWith("kxr-")) expect(() => parseResponseHeader(decodeBase64Url(fixture.valueBase64url)), fixture.id).toThrow();
     }
   });
 
@@ -435,7 +444,7 @@ describe("encrypted envelopes", () => {
         ), fixture.id).rejects.toThrow();
       } else {
         const mode = fixture.id === "request-passphrase" ? 1 : 2;
-        const keys = await deriveRequestWriteKeys(fromHex(keyVectors.writeSeedHex), mode, factor);
+        const keys = await deriveRequestWriteKeys(1, fromHex(keyVectors.writeSeedHex), mode, factor);
         expect(hex(keys.schemaKey)).toBe(fixture.wrongSchemaKeyHex);
         expect(encodeBase64Url(keys.writeToken)).toBe(fixture.wrongTokenBase64url);
         const envelopeId = mode === 1 ? "request-schema-passphrase" : "request-schema-random-factor";
@@ -444,8 +453,7 @@ describe("encrypted envelopes", () => {
         await expect(decryptRequestSchemaEnvelope(
           decodeBase64Url(envelope),
           keys.schemaKey,
-          mode,
-          decodeBase64Url(keyVectors.request[0]?.recipientPublicKeyBase64url ?? ""),
+          writeBundle(mode),
           1800003600,
           1800000000
         ), fixture.id).rejects.toThrow();
@@ -455,7 +463,7 @@ describe("encrypted envelopes", () => {
 
   test("rejects envelopes at the wrong container endpoint", () => {
     expect(() => parseKxe1Header(decodeBase64Url(envelopeVectors.kxr1.envelopeBase64url))).toThrow();
-    expect(() => parseKxr1Header(decodeBase64Url(envelopeVectors.kxe1[0]?.envelopeBase64url ?? ""))).toThrow();
+    expect(() => parseResponseHeader(decodeBase64Url(envelopeVectors.kxe1[0]?.envelopeBase64url ?? ""))).toThrow();
   });
 
   test("rejects every cross-container context mismatch", async () => {
@@ -471,13 +479,12 @@ describe("encrypted envelopes", () => {
     const schemaEnvelope = decodeBase64Url(envelopeVectors.kxe1.find((candidate) => candidate.id === "request-schema-none")?.envelopeBase64url ?? "");
     const mismatchedWrite = negativeVectors.crossContainerMismatches.find((candidate) => candidate.id === "write-public-key-vs-schema");
     if (mismatchedWrite === undefined || !("valueBase64url" in mismatchedWrite)) throw new Error("missing public-key mismatch");
-    const writeBundle = decodeBundle(mismatchedWrite.valueBase64url);
-    if (writeBundle.kind !== 3) throw new Error("wrong mismatch bundle kind");
+    const mismatched = decodeBundle(mismatchedWrite.valueBase64url);
+    if (mismatched.kind !== 3) throw new Error("wrong mismatch bundle kind");
     await expect(decryptRequestSchemaEnvelope(
       schemaEnvelope,
       fromHex(keyVectors.request[0]?.schemaKeyHex ?? ""),
-      0,
-      writeBundle.recipientPublicKey,
+      mismatched,
       1800003600,
       1800000000
     )).rejects.toThrow();
@@ -488,10 +495,11 @@ describe("encrypted envelopes", () => {
       await expect(openRequestResponse({
         envelope: decodeBase64Url(fixture.valueBase64url),
         expectedClientNotAfter: envelopeVectors.kxr1.clientNotAfter,
-        hpkeIkm: fromHex(keyVectors.request[0]?.hpkeIkmHex ?? ""),
+        recipientSeed: fromHex(keyVectors.request[0]?.hpkeIkmHex ?? ""),
         nowSeconds: 1800000000,
         requestLocator: fromHex(keyVectors.requestLocatorHex),
-        serverExpiresAt: 1800003601
+        serverExpiresAt: 1800003601,
+        version: 1
       }), id).rejects.toThrow();
     }
   });

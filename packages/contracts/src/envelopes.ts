@@ -1,8 +1,12 @@
 import {
   ALLOWED_KXE1_LENGTHS,
   ALLOWED_KXR1_LENGTHS,
+  ALLOWED_KXR2_LENGTHS,
+  X25519_ENC_BYTE_LENGTH,
+  XWING_ENC_BYTE_LENGTH,
   type ContentMode,
-  type FactorMode
+  type FactorMode,
+  type RequestVersion
 } from "./protocol.js";
 import {
   ContractValidationError,
@@ -21,13 +25,15 @@ export interface Kxe1Header {
   readonly schemaDigest: Uint8Array;
 }
 
-export interface Kxr1Header {
+/** A `KXR1` (version 1) or `KXR2` (version 2) answer; both share one layout and differ in magic and `enc` length. */
+export interface ResponseEnvelopeHeader {
   readonly bytes: Uint8Array;
   readonly ciphertextLength: number;
   readonly clientNotAfter: number;
   readonly enc: Uint8Array;
   readonly encoded: string;
   readonly schemaDigest: Uint8Array;
+  readonly version: RequestVersion;
 }
 
 function expectMagic(bytes: Uint8Array, expected: readonly number[], context: string): void {
@@ -52,7 +58,7 @@ function parseFactorMode(value: number, context: string): FactorMode {
 }
 
 function parseContentMode(value: number, context: string): ContentMode {
-  if (value === 1 || value === 2) {
+  if (value === 1 || value === 2 || value === 3) {
     return value;
   }
   throw new ContractValidationError(`${context} has an unsupported content mode`);
@@ -103,39 +109,50 @@ export function parseKxe1Envelope(value: unknown): Kxe1Header {
   };
 }
 
-export function parseKxr1Envelope(value: unknown): Kxr1Header {
-  const encoded = expectString(value, "KXR1 envelope");
-  const bytes = decodeCanonicalBase64Url(encoded, "KXR1 envelope");
-  if (!ALLOWED_KXR1_LENGTHS.includes(bytes.byteLength)) {
-    throw new ContractValidationError("KXR1 envelope has an unsupported length");
-  }
+const ENC_OFFSET = 54;
 
-  expectMagic(bytes, [0x4b, 0x58, 0x52, 0x31], "KXR1 envelope");
+function parseResponseVersion(bytes: Uint8Array, context: string): RequestVersion {
+  expectMagic(bytes, [0x4b, 0x58, 0x52], context);
+  if (bytes[3] === 0x31) return 1;
+  if (bytes[3] === 0x32) return 2;
+  throw new ContractValidationError(`${context} has invalid magic`);
+}
+
+export function parseResponseEnvelope(value: unknown): ResponseEnvelopeHeader {
+  const context = "response envelope";
+  const encoded = expectString(value, context);
+  const bytes = decodeCanonicalBase64Url(encoded, context);
+  const version = parseResponseVersion(bytes, context);
+  const allowedLengths = version === 1 ? ALLOWED_KXR1_LENGTHS : ALLOWED_KXR2_LENGTHS;
+  if (!allowedLengths.includes(bytes.byteLength)) {
+    throw new ContractValidationError(`${context} has an unsupported length`);
+  }
   if (bytes[4] !== 1) {
-    throw new ContractValidationError("KXR1 envelope has an unsupported suite");
+    throw new ContractValidationError(`${context} has an unsupported suite`);
   }
   if (bytes[5] !== 0 || bytes[6] !== 0 || bytes[7] !== 0) {
-    throw new ContractValidationError("KXR1 envelope has nonzero reserved bits");
+    throw new ContractValidationError(`${context} has nonzero reserved bits`);
   }
 
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const clientNotAfter = readSafeTimestamp(view, 8, "KXR1 envelope");
-  const encLength = view.getUint16(48);
-  if (encLength !== 32) {
-    throw new ContractValidationError("KXR1 envelope has an invalid encapsulated-key length");
+  const clientNotAfter = readSafeTimestamp(view, 8, context);
+  const encLength = version === 1 ? X25519_ENC_BYTE_LENGTH : XWING_ENC_BYTE_LENGTH;
+  if (view.getUint16(48) !== encLength) {
+    throw new ContractValidationError(`${context} has an invalid encapsulated-key length`);
   }
+  const headerLength = ENC_OFFSET + encLength;
   const ciphertextLength = view.getUint32(50);
-  const allowedCiphertextLengths = ALLOWED_KXR1_LENGTHS.map((length) => length - 86);
-  if (!allowedCiphertextLengths.includes(ciphertextLength) || bytes.byteLength !== 86 + ciphertextLength) {
-    throw new ContractValidationError("KXR1 envelope has an invalid ciphertext length");
+  if (bytes.byteLength !== headerLength + ciphertextLength) {
+    throw new ContractValidationError(`${context} has an invalid ciphertext length`);
   }
 
   return {
     bytes,
     ciphertextLength,
     clientNotAfter,
-    enc: bytes.slice(54, 86),
+    enc: bytes.slice(ENC_OFFSET, headerLength),
     encoded,
-    schemaDigest: bytes.slice(16, 48)
+    schemaDigest: bytes.slice(16, 48),
+    version
   };
 }
