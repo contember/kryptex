@@ -124,7 +124,9 @@ export function classifyReadFailure(error: unknown): "unavailable" | "rate_limit
   return error instanceof ApiFailure && error.code === "rate_limited" ? "rate_limited" : "unavailable";
 }
 
-export function classifySubmitFailure(error: unknown): "unknown" | "unavailable" {
+/** An earlier submission of the same answer may have been stored, so a later refusal does not settle an unknown outcome. */
+export function classifySubmitFailure(error: unknown, previous: OperationState): "unknown" | "unavailable" {
+  if (previous === "unknown") return "unknown";
   if (error instanceof ApiFailure && (error.ambiguous || error.code === "unavailable")) return "unknown";
   return "unavailable";
 }

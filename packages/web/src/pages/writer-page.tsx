@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import type { RequestSchemaPayload } from "@kryptex/contracts/payloads";
 import { decodeBase64Url, decryptRequestSchemaEnvelope, deriveRequestWriteKeys, encodeBase64Url, receiptBase64Url, receiptDisplay, sealRequestResponse } from "@kryptex/crypto";
 import { useClient } from "../client-context";
@@ -8,6 +8,22 @@ import { FactorInput, FieldHint, FragmentNotice, LinkProblem, OperationNotice, P
 import { requestResponse, validateRequestAnswers } from "../validation";
 
 interface OpenedSchema { readonly clientNotAfter: number; readonly digest: Uint8Array<ArrayBuffer>; readonly schema: RequestSchemaPayload; readonly serverExpiresAt: number; readonly writeToken: string; }
+
+/** What the writer sees once the answer is sealed: the receipt, and a way to send the same bytes again until the service confirms them. */
+export function AnswerResult({ onResend, receipt, receiptMatch, ref, state }: { readonly onResend: () => void; readonly receipt: string; readonly receiptMatch: boolean | null; readonly ref?: RefObject<HTMLDivElement | null>; readonly state: OperationState }) {
+  return <>
+    <div className="writer-result" ref={ref} tabIndex={-1}>
+      {receiptMatch === true ? <StatusMessage tone="success">Answer sent. The person who asked can now open it once. Nothing else is needed from you.</StatusMessage> : null}
+      <div className="fingerprint">
+        <span>Receipt for your answer</span>
+        <strong>{receipt}</strong>
+        <p>{receiptMatch === true ? "Kryptex returned the same receipt as this page computed." : receiptMatch === false ? "Kryptex returned a different receipt. Treat the answer as not confirmed and keep this code." : "The answer is not confirmed yet. Keep this code."} If it matters, compare all 64 characters with the person who asked, another way than the link (a call, for example). A match proves only that you both have the same encrypted answer. It does not prove who wrote it, what it says, or that the service behaved.</p>
+      </div>
+      {canResendAnswer(state) ? <button className="secondary-button" onClick={onResend} type="button">Send the same answer again</button> : null}
+    </div>
+    <OperationNotice action="answer" state={state} />
+  </>;
+}
 
 export function WriterPage({ capture }: { readonly capture: FragmentCapture }) {
   const client = useClient();
@@ -51,7 +67,7 @@ export function WriterPage({ capture }: { readonly capture: FragmentCapture }) {
       const response = await client.submitRequest({ envelope: exact, locator: encodeBase64Url(bundle.requestLocator), writeToken: opened.writeToken });
       setReceiptMatch(response.receipt === localBase64);
       setState(response.receipt === localBase64 ? "done" : "unknown");
-    } catch (error) { setState(classifySubmitFailure(error)); }
+    } catch (error) { setState(classifySubmitFailure(error, state)); }
   }
 
   const answerValidation = opened === null ? { message: "", valid: false } : validateRequestAnswers(opened.schema, answers);
@@ -101,16 +117,8 @@ export function WriterPage({ capture }: { readonly capture: FragmentCapture }) {
             <button className="primary-button full-button" aria-describedby={answerValidation.valid && !confirmed ? "submit-blocked" : undefined} disabled={!answerValidation.valid || !confirmed || state === "working"} onClick={() => { void submit(); }} type="button">{state === "working" ? "Sending…" : envelope === null ? "Send the answer" : "Send the same answer again"}</button>
             {answerValidation.valid && !confirmed ? <p className="blocked-reason" id="submit-blocked">Tick the box above to confirm your answers.</p> : null}
           </div>
-          : <div className="writer-result" ref={result} tabIndex={-1}>
-            {receiptMatch === true ? <StatusMessage tone="success">Answer sent. The person who asked can now open it once. Nothing else is needed from you.</StatusMessage> : null}
-            <div className="fingerprint">
-              <span>Receipt for your answer</span>
-              <strong>{receipt}</strong>
-              <p>{receiptMatch === true ? "Kryptex returned the same receipt as this page computed." : receiptMatch === false ? "Kryptex returned a different receipt. Treat the answer as not confirmed and keep this code." : "The answer is not confirmed yet. Keep this code."} If it matters, compare all 64 characters with the person who asked, another way than the link (a call, for example). A match proves only that you both have the same encrypted answer. It does not prove who wrote it, what it says, or that the service behaved.</p>
-            </div>
-            {canResendAnswer(state) ? <button className="secondary-button" onClick={() => { void submit(); }} type="button">Send the same answer again</button> : null}
-          </div>}
+          : <AnswerResult onResend={() => { void submit(); }} receipt={receipt} receiptMatch={receiptMatch} ref={result} state={state} />}
       </>}
-    <OperationNotice action={opened === null ? "open" : "answer"} state={state} />
+    {receipt === null ? <OperationNotice action={opened === null ? "open" : "seal"} state={state} /> : null}
   </div>;
 }

@@ -262,7 +262,7 @@ A zero exit code completes the operation. A non-zero exit code or a failure to s
 | `exec_failed` | yes | The command failed to start or exited with a non-zero code. |
 | `handoff_failed` | yes | The hand-off file could not be written. |
 | `state_invalid` | no | The state record is missing or failed strict parsing. |
-| `protocol_unsupported` | yes | The service answered `invalid_request` to a new request. Most likely it predates protocol version 2. A create that arrived after its settlement window gets the same answer, and the next `wait` then succeeds. The permit is unspent and the operation stays in `creating` without an attempt. The CLI never falls back to version 1. |
+| `protocol_unsupported` | yes | The service answered `invalid_request` to a new request. Most likely it predates protocol version 2. A create that arrives with less than 15 seconds of its settlement window left gets the same answer, and the next `wait` then succeeds. The permit is unspent and the operation stays in `creating` without an attempt. The CLI never falls back to version 1. |
 | `internal` | no | An unexpected failure. No detail is printed. |
 
 ## Agent instructions

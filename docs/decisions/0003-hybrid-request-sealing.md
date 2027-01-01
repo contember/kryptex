@@ -54,7 +54,7 @@ The hybrid limits the damage. A defect confined to ML-KEM leaves X25519 in place
 | C. `hpke` 1.1.10 with `@panva/hpke-noble` 1.1.9 | +23.8 kB | Follows the current HPKE drafts | Second HPKE library next to the current one |
 | D. `mlkem-wasm` 0.0.7 | not measured | Built on `mlkem-native` | Labelled beta, no release since September 2025; we would write the combiner |
 
-The sizes above are for the library alone. In the finished build the main script grew from 137.8 to 148.4 kB gzip (7.7 %).
+The sizes above are for the library alone. In the finished build the main script grew from 137.8 to 148.5 kB gzip (7.8 %).
 
 **Decision: A**, shipped with exact versions, including the transitive ones. Option B serves as a second implementation in the vector checker and is not shipped. `@hpke/core` had a critical nonce-reuse advisory ([CVE-2025-64767](https://github.com/dajiaji/hpke-js/security/advisories/GHSA-73g8-5h73-26h4)), fixed in 1.7.5; the repository uses 1.9.0.
 

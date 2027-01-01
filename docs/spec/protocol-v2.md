@@ -98,7 +98,7 @@ The form is repeated inside the answer and its key is longer, so the largest com
 
 ## Version selection
 
-- The client that creates a request chooses the version and writes it into both links. The CLI also writes it into its local record. A record without a version is version 1.
+- The client that creates a request chooses the version and writes it into both links. The CLI also writes it into its local record. A create attempt or a created request recorded without a version is version 1.
 - New clients create version 2 only.
 - Clients take the version from the link or the local record, never from the service.
 - A version 2 writer accepts only `contentMode=3`. A version 2 owner accepts only `KXR2`. The same holds for version 1 with `contentMode=2` and `KXR1`.
