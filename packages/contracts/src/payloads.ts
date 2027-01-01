@@ -1,3 +1,4 @@
+import { X25519_PUBLIC_KEY_BYTE_LENGTH, XWING_PUBLIC_KEY_BYTE_LENGTH, type RequestVersion } from "./protocol.js";
 import {
   expectArray,
   expectBoolean,
@@ -42,9 +43,17 @@ export interface RequestSchemaField {
   readonly type: RequestFieldType;
 }
 
+/** `request-schema` carries a 32-byte X25519 key, `request-schema-v2` a 1216-byte X-Wing key. */
+export type RequestSchemaKind = "request-schema" | "request-schema-v2";
+
+export const REQUEST_SCHEMA_KIND: Readonly<Record<RequestVersion, RequestSchemaKind>> = Object.freeze({
+  1: "request-schema",
+  2: "request-schema-v2"
+});
+
 export interface RequestSchemaPayload {
   readonly fields: readonly RequestSchemaField[];
-  readonly kind: "request-schema";
+  readonly kind: RequestSchemaKind;
   readonly recipientPublicKey: string;
   readonly title: string;
 }
@@ -130,15 +139,20 @@ function parseRequestSchemaField(value: unknown, index: number): RequestSchemaFi
   };
 }
 
+function parseRequestSchemaKind(value: unknown): RequestSchemaKind {
+  if (value === "request-schema" || value === "request-schema-v2") {
+    return value;
+  }
+  throw new TypeError("request schema.kind is invalid");
+}
+
 export function parseRequestSchemaPayload(value: unknown): RequestSchemaPayload {
   const object = expectExactObject(
     value,
     ["fields", "kind", "recipientPublicKey", "title"],
     "request schema"
   );
-  if (readProperty(object, "kind", "request schema") !== "request-schema") {
-    throw new TypeError("request schema.kind is invalid");
-  }
+  const kind = parseRequestSchemaKind(readProperty(object, "kind", "request schema"));
   const fieldValues = expectArray(readProperty(object, "fields", "request schema"), 1, 32, "request schema.fields");
   const fields = fieldValues.map(parseRequestSchemaField);
   const identifiers = new Set(fields.map((field) => field.id));
@@ -147,10 +161,10 @@ export function parseRequestSchemaPayload(value: unknown): RequestSchemaPayload 
   }
   return {
     fields,
-    kind: "request-schema",
+    kind,
     recipientPublicKey: expectCanonicalBase64UrlLength(
       readProperty(object, "recipientPublicKey", "request schema"),
-      32,
+      kind === "request-schema" ? X25519_PUBLIC_KEY_BYTE_LENGTH : XWING_PUBLIC_KEY_BYTE_LENGTH,
       "request schema.recipientPublicKey"
     ),
     title: expectUtf8Length(readProperty(object, "title", "request schema"), 1, 120, "request schema.title")
@@ -159,6 +173,7 @@ export function parseRequestSchemaPayload(value: unknown): RequestSchemaPayload 
 
 function schemasEqual(left: RequestSchemaPayload, right: RequestSchemaPayload): boolean {
   if (
+    left.kind !== right.kind ||
     left.recipientPublicKey !== right.recipientPublicKey ||
     left.title !== right.title ||
     left.fields.length !== right.fields.length
@@ -230,34 +245,34 @@ export function serializeCanonicalPayload(payload: CanonicalPayload): string {
       kind: payload.kind
     });
   }
-  if (payload.kind === "request-schema") {
+  if (payload.kind === "request-response") {
     return JSON.stringify({
-      fields: payload.fields.map((field) => ({
-        help: field.help,
-        id: field.id,
-        label: field.label,
-        required: field.required,
-        type: field.type
-      })),
+      answers: payload.answers.map((answer) => ({ id: answer.id, value: answer.value })),
       kind: payload.kind,
-      recipientPublicKey: payload.recipientPublicKey,
-      title: payload.title
+      schema: {
+        fields: payload.schema.fields.map((field) => ({
+          help: field.help,
+          id: field.id,
+          label: field.label,
+          required: field.required,
+          type: field.type
+        })),
+        kind: payload.schema.kind,
+        recipientPublicKey: payload.schema.recipientPublicKey,
+        title: payload.schema.title
+      }
     });
   }
   return JSON.stringify({
-    answers: payload.answers.map((answer) => ({ id: answer.id, value: answer.value })),
+    fields: payload.fields.map((field) => ({
+      help: field.help,
+      id: field.id,
+      label: field.label,
+      required: field.required,
+      type: field.type
+    })),
     kind: payload.kind,
-    schema: {
-      fields: payload.schema.fields.map((field) => ({
-        help: field.help,
-        id: field.id,
-        label: field.label,
-        required: field.required,
-        type: field.type
-      })),
-      kind: payload.schema.kind,
-      recipientPublicKey: payload.schema.recipientPublicKey,
-      title: payload.schema.title
-    }
+    recipientPublicKey: payload.recipientPublicKey,
+    title: payload.title
   });
 }

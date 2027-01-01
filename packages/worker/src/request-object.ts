@@ -5,7 +5,7 @@ import {
   parseRequestSubmitRequestJson,
   parseRequestWriteRequestJson
 } from "@kryptex/contracts/api";
-import { parseKxe1Envelope, parseKxr1Envelope } from "@kryptex/contracts/envelopes";
+import { parseKxe1Envelope, parseResponseEnvelope } from "@kryptex/contracts/envelopes";
 import { authenticate, decodeAuthInput } from "./auth.js";
 import { capabilityTag, encodeBase64Url, unixSeconds } from "./core.js";
 import { checkWorkerEnvironment, type CheckedWorkerEnvironment, type WorkerEnv } from "./env.js";
@@ -227,6 +227,7 @@ export class RequestDurableObject {
             nextCleanupAt: null,
             ownerTag,
             pendingKeys: [],
+            protocolVersion: envelope.contentMode === 3 ? 2 : 1,
             responseAttemptId: null,
             responseObject: null,
             schemaDigest,
@@ -307,7 +308,7 @@ export class RequestDurableObject {
     if (authentication.kind === "unavailable") {
       return unavailable();
     }
-    const envelope = parseKxr1Envelope(input.envelope);
+    const envelope = parseResponseEnvelope(input.envelope);
     const current = await this.#context.storage.get<RequestRecord>(RECORD_KEY);
     if (
       current?.state === "submitted" &&
@@ -323,6 +324,7 @@ export class RequestDurableObject {
       current.serverExpiresAt <= unixSeconds() ||
       current.clientNotAfter === null ||
       current.schemaDigest === null ||
+      envelope.version !== (current.protocolVersion ?? 1) ||
       envelope.clientNotAfter !== current.clientNotAfter ||
       encodeBase64Url(envelope.schemaDigest) !== current.schemaDigest
     ) {

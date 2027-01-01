@@ -65,10 +65,10 @@ import {
   type ShortenResponse,
   type StateCheckedMetadata
 } from "@kryptex/contracts/api";
-import { API_ROUTES, CREATE_PERMIT_HEADER, MAX_KXR1_LENGTH } from "@kryptex/contracts/protocol";
+import { API_ROUTES, CREATE_PERMIT_HEADER, MAX_KXR2_LENGTH } from "@kryptex/contracts/protocol";
 
 const MAX_JSON_RESPONSE_BYTES = 65_536;
-const MAX_BINARY_RESPONSE_BYTES = MAX_KXR1_LENGTH + 1_024;
+const MAX_BINARY_RESPONSE_BYTES = MAX_KXR2_LENGTH + 1_024;
 const NATIVE_REQUEST_TIMEOUT_MS = 30_000;
 
 /**

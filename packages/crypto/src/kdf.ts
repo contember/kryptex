@@ -1,4 +1,4 @@
-import type { FactorMode } from "@kryptex/contracts/protocol";
+import type { FactorMode, RequestVersion } from "@kryptex/contracts/protocol";
 import { concat, owned, requireLength, sha256, utf8 } from "./bytes.js";
 import { factorForMode } from "./factors.js";
 import { fail } from "./errors.js";
@@ -100,30 +100,37 @@ export interface RequestWriteKeys {
 }
 
 export async function deriveRequestWriteKeys(
+  version: RequestVersion,
   writeSeed: Uint8Array,
   factorMode: FactorMode,
   factor?: Uint8Array
 ): Promise<RequestWriteKeys> {
   requireLength(writeSeed, 32, "invalid_write_seed");
-  const label = `kryptex/v1/request/write-master/${factorName(factorMode)}`;
+  const label = `kryptex/v${version}/request/write-master/${factorName(factorMode)}`;
   const prk = await hkdfExtract(label, concat(writeSeed, factorForMode(factorMode, factor)));
   return {
-    schemaKey: await hkdfExpand(prk, "kryptex/v1/request/schema-key", 32),
-    writeToken: await hkdfExpand(prk, "kryptex/v1/request/write-token", 32)
+    schemaKey: await hkdfExpand(prk, `kryptex/v${version}/request/schema-key`, 32),
+    writeToken: await hkdfExpand(prk, `kryptex/v${version}/request/write-token`, 32)
   };
 }
 
 export interface RequestOwnerKeys {
-  readonly hpkeIkm: Uint8Array<ArrayBuffer>;
   readonly ownerToken: Uint8Array<ArrayBuffer>;
+  /** Version 1: input keying material for the X25519 key pair. Version 2: the X-Wing private key itself. */
+  readonly recipientSeed: Uint8Array<ArrayBuffer>;
 }
 
-export async function deriveRequestOwnerKeys(ownerSeed: Uint8Array): Promise<RequestOwnerKeys> {
+const recipientSeedLabels: Readonly<Record<RequestVersion, string>> = {
+  1: "kryptex/v1/request/hpke-keypair",
+  2: "kryptex/v2/request/xwing-private-key"
+};
+
+export async function deriveRequestOwnerKeys(version: RequestVersion, ownerSeed: Uint8Array): Promise<RequestOwnerKeys> {
   requireLength(ownerSeed, 32, "invalid_owner_seed");
-  const prk = await hkdfExtract("kryptex/v1/request/owner-token", ownerSeed);
+  const prk = await hkdfExtract(`kryptex/v${version}/request/owner-token`, ownerSeed);
   return {
-    hpkeIkm: await hkdfExpand(prk, "kryptex/v1/request/hpke-keypair", 32),
-    ownerToken: await hkdfExpand(prk, "kryptex/v1/request/owner-token", 32)
+    ownerToken: await hkdfExpand(prk, `kryptex/v${version}/request/owner-token`, 32),
+    recipientSeed: await hkdfExpand(prk, recipientSeedLabels[version], 32)
   };
 }
 

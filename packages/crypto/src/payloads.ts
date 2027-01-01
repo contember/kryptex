@@ -29,7 +29,7 @@ export function encodePayload(payload: CanonicalPayload): Uint8Array<ArrayBuffer
   let validated: CanonicalPayload;
   try {
     if (payload.kind === "text" || payload.kind === "fields") validated = parseSendPayload(payload);
-    else if (payload.kind === "request-schema") validated = parseRequestSchemaPayload(payload);
+    else if (payload.kind === "request-schema" || payload.kind === "request-schema-v2") validated = parseRequestSchemaPayload(payload);
     else validated = parseRequestResponsePayload(payload);
   } catch {
     return fail("invalid_payload");

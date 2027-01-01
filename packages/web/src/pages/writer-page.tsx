@@ -28,10 +28,10 @@ export function WriterPage({ capture }: { readonly capture: FragmentCapture }) {
     setState("working");
     try {
       const factorBytes = await factorFromInput(bundle.factorMode, bundle.salt, normalizedFactorInput(bundle.factorMode, factor));
-      const keys = await deriveRequestWriteKeys(bundle.writeSeed, bundle.factorMode, factorBytes);
+      const keys = await deriveRequestWriteKeys(bundle.version, bundle.writeSeed, bundle.factorMode, factorBytes);
       const response = await client.requestSchema({ locator: encodeBase64Url(bundle.requestLocator), writeToken: encodeBase64Url(keys.writeToken) });
       const serverExpiresAt = checkedResponseExpiry(bundle.serverExpiresAt, response.metadata.serverExpiresAt);
-      const result = await decryptRequestSchemaEnvelope(response.bytes, keys.schemaKey, bundle.factorMode, bundle.recipientPublicKey, serverExpiresAt, Math.floor(Date.now() / 1_000));
+      const result = await decryptRequestSchemaEnvelope(response.bytes, keys.schemaKey, bundle, serverExpiresAt, Math.floor(Date.now() / 1_000));
       setOpened({ clientNotAfter: result.header.clientNotAfter, digest: result.header.schemaDigest, schema: result.payload, serverExpiresAt, writeToken: encodeBase64Url(keys.writeToken) });
       setState("done");
     } catch (error) { setState(classifyReadFailure(error)); }
@@ -43,7 +43,7 @@ export function WriterPage({ capture }: { readonly capture: FragmentCapture }) {
     try {
       const exact = await exactEnvelopeForRetry(envelope, async () => {
         const payload: RequestResponsePayload = { answers: opened.schema.fields.filter((field) => field.type !== "instruction").map((field) => ({ id: field.id, value: answers[field.id] ?? "" })), kind: "request-response", schema: opened.schema };
-        return encodeBase64Url(await sealRequestResponse({ expectedClientNotAfter: opened.clientNotAfter, payload, recipientPublicKey: bundle.recipientPublicKey, requestLocator: bundle.requestLocator, schemaDigest: opened.digest }));
+        return encodeBase64Url(await sealRequestResponse({ bundle, expectedClientNotAfter: opened.clientNotAfter, payload, schemaDigest: opened.digest }));
       });
       if (envelope === null) setEnvelope(exact);
       const bytes = decodeBase64Url(exact);

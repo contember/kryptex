@@ -1,5 +1,7 @@
 export type FactorMode = 0 | 1 | 2;
-export type ContentMode = 1 | 2;
+/** Protocol version of a request. Sends exist only in version 1. */
+export type RequestVersion = 1 | 2;
+export type ContentMode = 1 | 2 | 3;
 export type BundleKind = 1 | 2 | 3 | 4;
 export type ResourceKind = 1 | 2 | 3 | 4 | 5 | 6;
 export type CapabilityKind = 1 | 2 | 3 | 4 | 5 | 6 | 7;
@@ -10,12 +12,17 @@ export const PROTOCOL_VERSION = 1;
 export const KXB1_MAGIC = "KXB1";
 export const KXE1_MAGIC = "KXE1";
 export const KXR1_MAGIC = "KXR1";
+export const KXR2_MAGIC = "KXR2";
+
+/** The version every new request is created with. Nothing a service answers may change it. */
+export const CURRENT_REQUEST_VERSION = 2;
 
 export const FACTOR_MODE_NONE: FactorMode = 0;
 export const FACTOR_MODE_PASSPHRASE: FactorMode = 1;
 export const FACTOR_MODE_RANDOM: FactorMode = 2;
 export const CONTENT_MODE_SEND: ContentMode = 1;
 export const CONTENT_MODE_REQUEST_SCHEMA: ContentMode = 2;
+export const CONTENT_MODE_REQUEST_SCHEMA_V2: ContentMode = 3;
 
 export const LOCATOR_BYTE_LENGTH = 16;
 export const TOKEN_BYTE_LENGTH = 32;
@@ -59,8 +66,22 @@ export const ALLOWED_KXR1_LENGTHS: readonly number[] = Object.freeze([
   1048678
 ]);
 
+export const ALLOWED_KXR2_LENGTHS: readonly number[] = Object.freeze([
+  5286,
+  17574,
+  66726,
+  263334,
+  1049766
+]);
+
+export const X25519_PUBLIC_KEY_BYTE_LENGTH = 32;
+export const XWING_PUBLIC_KEY_BYTE_LENGTH = 1216;
+export const X25519_ENC_BYTE_LENGTH = 32;
+export const XWING_ENC_BYTE_LENGTH = 1120;
+
 export const MAX_KXE1_LENGTH = 1048654;
 export const MAX_KXR1_LENGTH = 1048678;
+export const MAX_KXR2_LENGTH = 1049766;
 export const MIN_PASSPHRASE_UTF8_BYTES = 12;
 export const MAX_PASSPHRASE_UTF8_BYTES = 256;
 export const MAX_FIELDS = 32;

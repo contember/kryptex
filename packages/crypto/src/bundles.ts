@@ -1,5 +1,6 @@
-import type { BundleKind, FactorMode } from "@kryptex/contracts/protocol";
-import { decodeBase64Url, encodeBase64Url, readU16, readU64, requireLength, writeU16, writeU64 } from "./bytes.js";
+import { REQUEST_SCHEMA_KIND, type RequestSchemaPayload } from "@kryptex/contracts/payloads";
+import type { BundleKind, FactorMode, RequestVersion } from "@kryptex/contracts/protocol";
+import { decodeBase64Url, encodeBase64Url, equalBytes, readU16, readU64, requireLength, sha256, writeU16, writeU64 } from "./bytes.js";
 import { fail } from "./errors.js";
 
 export interface SendRecipientBundle {
@@ -17,21 +18,35 @@ export interface SendManagementBundle {
   readonly serverExpiresAt: number;
 }
 
-export interface RequestWriteBundle {
+interface RequestWriteBundleBase {
   readonly factorMode: FactorMode;
   readonly kind: 3;
-  readonly recipientPublicKey: Uint8Array<ArrayBuffer>;
   readonly requestLocator: Uint8Array<ArrayBuffer>;
   readonly salt: Uint8Array<ArrayBuffer>;
   readonly serverExpiresAt: number;
   readonly writeSeed: Uint8Array<ArrayBuffer>;
 }
 
+/** Carries the X25519 public key itself. */
+export interface RequestWriteBundleV1 extends RequestWriteBundleBase {
+  readonly recipientPublicKey: Uint8Array<ArrayBuffer>;
+  readonly version: 1;
+}
+
+/** Carries the SHA-256 of the X-Wing public key; the 1216-byte key travels in the encrypted form. */
+export interface RequestWriteBundleV2 extends RequestWriteBundleBase {
+  readonly recipientKeyDigest: Uint8Array<ArrayBuffer>;
+  readonly version: 2;
+}
+
+export type RequestWriteBundle = RequestWriteBundleV1 | RequestWriteBundleV2;
+
 export interface RequestPickupBundle {
   readonly kind: 4;
   readonly ownerSeed: Uint8Array<ArrayBuffer>;
   readonly requestLocator: Uint8Array<ArrayBuffer>;
   readonly serverExpiresAt: number;
+  readonly version: RequestVersion;
 }
 
 export type KryptexBundle = SendRecipientBundle | SendManagementBundle | RequestWriteBundle | RequestPickupBundle;
@@ -53,15 +68,15 @@ function bodyLength(kind: BundleKind): number {
   return 56;
 }
 
-function header(kind: BundleKind): Uint8Array<ArrayBuffer> {
+function header(kind: BundleKind, version: RequestVersion): Uint8Array<ArrayBuffer> {
   const output = new Uint8Array(8 + bodyLength(kind));
-  output.set([0x4b, 0x58, 0x42, 0x31, kind, 1], 0);
+  output.set([0x4b, 0x58, 0x42, 0x31, kind, version], 0);
   writeU16(output, 6, bodyLength(kind));
   return output;
 }
 
 export function encodeBundle(bundle: KryptexBundle): string {
-  const output = header(bundle.kind);
+  const output = header(bundle.kind, "version" in bundle ? bundle.version : 1);
   if (bundle.kind === 1) {
     requireLength(bundle.sendSeed, 32, "invalid_bundle");
     validateSalt(bundle.factorMode, bundle.salt);
@@ -78,13 +93,14 @@ export function encodeBundle(bundle: KryptexBundle): string {
   } else if (bundle.kind === 3) {
     requireLength(bundle.requestLocator, 16, "invalid_bundle");
     requireLength(bundle.writeSeed, 32, "invalid_bundle");
-    requireLength(bundle.recipientPublicKey, 32, "invalid_bundle");
+    const recipientKey = bundle.version === 1 ? bundle.recipientPublicKey : bundle.recipientKeyDigest;
+    requireLength(recipientKey, 32, "invalid_bundle");
     validateSalt(bundle.factorMode, bundle.salt);
     output.set(bundle.requestLocator, 8);
     output.set(bundle.writeSeed, 24);
     output[56] = bundle.factorMode;
     output.set(bundle.salt, 57);
-    output.set(bundle.recipientPublicKey, 73);
+    output.set(recipientKey, 73);
     writeU64(output, 105, bundle.serverExpiresAt);
   } else {
     requireLength(bundle.requestLocator, 16, "invalid_bundle");
@@ -101,9 +117,11 @@ export function decodeBundle(encoded: string): KryptexBundle {
   if (bytes.byteLength < 8 || bytes[0] !== 0x4b || bytes[1] !== 0x58 || bytes[2] !== 0x42 || bytes[3] !== 0x31) {
     return fail("invalid_bundle");
   }
-  if (bytes[5] !== 1) fail("invalid_bundle");
   const rawKind = bytes[4];
   if (rawKind !== 1 && rawKind !== 2 && rawKind !== 3 && rawKind !== 4) fail("invalid_bundle");
+  const version = bytes[5];
+  if (version !== 1 && version !== 2) fail("invalid_bundle");
+  if (version === 2 && (rawKind === 1 || rawKind === 2)) fail("invalid_bundle");
   const expectedBodyLength = bodyLength(rawKind);
   if (readU16(bytes, 6) !== expectedBodyLength || bytes.byteLength !== expectedBodyLength + 8) fail("invalid_bundle");
   if (rawKind === 1) {
@@ -119,15 +137,26 @@ export function decodeBundle(encoded: string): KryptexBundle {
     const mode = factorMode(bytes[56] ?? -1);
     const salt = bytes.slice(57, 73);
     validateSalt(mode, salt);
-    return {
+    const base: RequestWriteBundleBase = {
       factorMode: mode,
       kind: 3,
-      recipientPublicKey: bytes.slice(73, 105),
       requestLocator: bytes.slice(8, 24),
       salt,
       serverExpiresAt: readU64(bytes, 105),
       writeSeed: bytes.slice(24, 56)
     };
+    const recipientKey = bytes.slice(73, 105);
+    return version === 1 ? { ...base, recipientPublicKey: recipientKey, version } : { ...base, recipientKeyDigest: recipientKey, version };
   }
-  return { kind: 4, ownerSeed: bytes.slice(24, 56), requestLocator: bytes.slice(8, 24), serverExpiresAt: readU64(bytes, 56) };
+  return { kind: 4, ownerSeed: bytes.slice(24, 56), requestLocator: bytes.slice(8, 24), serverExpiresAt: readU64(bytes, 56), version };
+}
+
+/** Returns the recipient key of a form only when the write link vouches for it and both have the same version. */
+export async function linkedRecipientKey(bundle: RequestWriteBundle, schema: RequestSchemaPayload): Promise<Uint8Array<ArrayBuffer>> {
+  if (schema.kind !== REQUEST_SCHEMA_KIND[bundle.version]) fail("context_mismatch");
+  const publicKey = decodeBase64Url(schema.recipientPublicKey);
+  const matches = bundle.version === 1
+    ? equalBytes(publicKey, bundle.recipientPublicKey)
+    : equalBytes(await sha256(publicKey), bundle.recipientKeyDigest);
+  return matches ? publicKey : fail("context_mismatch");
 }

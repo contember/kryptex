@@ -1,6 +1,7 @@
-import type { FactorMode } from "@kryptex/contracts/protocol";
+import type { ContentMode, FactorMode } from "@kryptex/contracts/protocol";
 import type { RequestSchemaPayload, SendPayload } from "@kryptex/contracts/payloads";
-import { concat, decodeBase64Url, equalBytes, owned, randomBytes, readU16, readU64, requireLength, requireTimestamp, sha256, writeU16, writeU64 } from "./bytes.js";
+import { linkedRecipientKey, type RequestWriteBundle } from "./bundles.js";
+import { concat, equalBytes, owned, randomBytes, readU16, readU64, requireLength, requireTimestamp, sha256, writeU16, writeU64 } from "./bytes.js";
 import { fail, opaqueFailure } from "./errors.js";
 import { decodeRequestSchemaPayload, decodeSendPayload, encodePayload } from "./payloads.js";
 import { decodePaddedPlaintext, encodePaddedPlaintext } from "./plaintext.js";
@@ -10,7 +11,7 @@ const allowedEnvelopeLengths = [4174, 16462, 65614, 262222, 1048654];
 
 export interface Kxe1Header {
   readonly clientNotAfter: number;
-  readonly contentMode: 1 | 2;
+  readonly contentMode: ContentMode;
   readonly factorMode: FactorMode;
   readonly maxRetrievals: number;
   readonly nonce: Uint8Array<ArrayBuffer>;
@@ -32,8 +33,8 @@ export interface EncryptSchemaOptions {
   readonly schemaKey: Uint8Array;
 }
 
-function mode(value: number): 1 | 2 {
-  if (value === 1 || value === 2) return value;
+function mode(value: number): ContentMode {
+  if (value === 1 || value === 2 || value === 3) return value;
   return fail("invalid_envelope");
 }
 
@@ -43,7 +44,7 @@ function factor(value: number): FactorMode {
 }
 
 function makeHeader(
-  contentMode: 1 | 2,
+  contentMode: ContentMode,
   factorMode: FactorMode,
   clientNotAfter: number,
   maxRetrievals: number,
@@ -125,7 +126,8 @@ async function encryptRequestSchemaEnvelopeWithNonce(
   paddingSource?: (length: number) => Uint8Array
 ): Promise<Uint8Array<ArrayBuffer>> {
   const payload = encodePayload(options.payload);
-  const header = makeHeader(2, options.factorMode, options.clientNotAfter, 0, await sha256(payload), nonce);
+  const contentMode = options.payload.kind === "request-schema" ? 2 : 3;
+  const header = makeHeader(contentMode, options.factorMode, options.clientNotAfter, 0, await sha256(payload), nonce);
   const plaintext = encodePaddedPlaintext(payload, paddingSource);
   return concat(header, await aesEncrypt(options.schemaKey, header, plaintext));
 }
@@ -154,7 +156,7 @@ export function encryptRequestSchemaEnvelopeWithTestNonce(
   return encryptRequestSchemaEnvelopeWithNonce(options, owned(testNonce), paddingSource);
 }
 
-function checkContext(header: Kxe1Header, expectedMode: 1 | 2, factorMode: FactorMode, serverExpiresAt: number, nowSeconds: number): void {
+function checkContext(header: Kxe1Header, expectedMode: ContentMode, factorMode: FactorMode, serverExpiresAt: number, nowSeconds: number): void {
   requireTimestamp(header.clientNotAfter);
   requireTimestamp(serverExpiresAt);
   requireTimestamp(nowSeconds);
@@ -181,19 +183,16 @@ export async function decryptSendEnvelope(
 export async function decryptRequestSchemaEnvelope(
   envelope: Uint8Array,
   schemaKey: Uint8Array,
-  factorMode: FactorMode,
-  expectedRecipientPublicKey: Uint8Array,
+  bundle: RequestWriteBundle,
   serverExpiresAt: number,
   nowSeconds: number
 ): Promise<{ readonly header: Kxe1Header; readonly payload: RequestSchemaPayload }> {
-  requireLength(expectedRecipientPublicKey, 32, "context_mismatch");
   const bytes = owned(envelope);
   const header = parseKxe1Header(bytes);
-  checkContext(header, 2, factorMode, serverExpiresAt, nowSeconds);
+  checkContext(header, bundle.version === 1 ? 2 : 3, bundle.factorMode, serverExpiresAt, nowSeconds);
   const payloadBytes = decodePaddedPlaintext(await aesDecrypt(schemaKey, bytes));
   if (!equalBytes(await sha256(payloadBytes), header.schemaDigest)) fail("decryption_failed");
   const payload = decodeRequestSchemaPayload(payloadBytes);
-  const publicKey = decodeBase64Url(payload.recipientPublicKey);
-  if (!equalBytes(publicKey, expectedRecipientPublicKey)) fail("context_mismatch");
+  await linkedRecipientKey(bundle, payload);
   return { header, payload };
 }

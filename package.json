@@ -24,6 +24,10 @@
     "typecheck": "tsc -b && tsc -p tsconfig.eslint.json && tsc -p packages/worker/tsconfig.test.json",
     "types:worker": "bun run --cwd packages/worker types"
   },
+  "overrides": {
+    "@hpke/common": "1.14.0",
+    "mlkem": "2.7.2"
+  },
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.53.0",
     "@cloudflare/vitest-pool-workers": "0.22.0",

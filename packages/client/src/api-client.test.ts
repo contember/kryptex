@@ -150,6 +150,16 @@ describe("same-origin API adapter", () => {
     expect(schema).toMatchObject({ ambiguous: false, code: "invalid_response" });
   });
 
+  it("accepts the largest version 2 answer and nothing much larger", async () => {
+    const answer = (length: number): typeof fetch => () => Promise.resolve(new Response(new Uint8Array(length), {
+      headers: headers({ "Content-Type": "application/octet-stream", "Kryptex-Receipt": token, "Kryptex-Server-Expires-At": String(expiresAt) })
+    }));
+    const largest = new KryptexClient(answer(1_049_766), "https://secrets.example");
+    expect((await largest.pickupRequest({ locator, ownerToken: token })).bytes).toHaveLength(1_049_766);
+    const oversized = new KryptexClient(answer(1_060_000), "https://secrets.example");
+    expect(await apiFailure(oversized.pickupRequest({ locator, ownerToken: token }))).toMatchObject({ code: "invalid_response" });
+  });
+
   it("retries gate_unavailable with the caller-owned request identity", async () => {
     const bodies: string[] = [];
     let call = 0;

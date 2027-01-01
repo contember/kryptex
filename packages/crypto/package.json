@@ -23,6 +23,7 @@
   "dependencies": {
     "@hpke/core": "1.9.0",
     "@hpke/dhkem-x25519": "1.8.0",
+    "@hpke/hybridkem-x-wing": "0.7.1",
     "@kryptex/contracts": "workspace:*",
     "argon2id": "1.0.1"
   }

@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vitest";
 import envelopeVectors from "../../../vectors/v1/envelopes.json";
 import serverVectors from "../../../vectors/v1/server-tags.json";
+import v2Vectors from "../../../vectors/v2/request.json";
 import { parseSendStatusResponse } from "@kryptex/contracts/api";
-import { parseKxe1Envelope, parseKxr1Envelope } from "@kryptex/contracts/envelopes";
+import { parseKxe1Envelope, parseResponseEnvelope } from "@kryptex/contracts/envelopes";
+import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { derivePermitFromSeed, encodeBase64Url, unixSeconds } from "./core.js";
 import {
@@ -12,12 +14,13 @@ import {
   locatorLimitKey,
   normalizeClientNetwork
 } from "./index.js";
+import { RECORD_KEY, type RequestRecord } from "./state.js";
 
 const ORIGIN = "http://localhost:5173";
 const ATTEMPT_ID = "AAECAwQFBgcICQoLDA0ODw";
 
-function envelopeAt(encoded: string, timestamp: number, type: "kxe1" | "kxr1"): string {
-  const parsed = type === "kxe1" ? parseKxe1Envelope(encoded) : parseKxr1Envelope(encoded);
+function envelopeAt(encoded: string, timestamp: number, type: "kxe1" | "answer"): string {
+  const parsed = type === "kxe1" ? parseKxe1Envelope(encoded) : parseResponseEnvelope(encoded);
   const bytes = Uint8Array.from(parsed.bytes);
   new DataView(bytes.buffer).setBigUint64(8, BigInt(timestamp));
   return encodeBase64Url(bytes);
@@ -316,7 +319,7 @@ describe("write-once request routes", () => {
     const write = serverTag("request-write-passphrase");
     const owner = serverTag("request-owner");
     const schemaEnvelope = envelopeAt(vectorById("request-schema-none"), now + 900, "kxe1");
-    const responseEnvelope = envelopeAt(envelopeVectors.kxr1.envelopeBase64url, now + 900, "kxr1");
+    const responseEnvelope = envelopeAt(envelopeVectors.kxr1.envelopeBase64url, now + 900, "answer");
     const created = await exports.default.fetch(apiRequest("/api/v1/requests", {
       attemptId: ATTEMPT_ID,
       clientNotAfter: now + 900,
@@ -392,6 +395,73 @@ describe("write-once request routes", () => {
       ownerToken: owner.token
     }));
     expect(await pickedUpStatus.json()).toMatchObject({ state: "picked_up" });
+  });
+});
+
+describe("protocol versions of a request", () => {
+  const formV1 = vectorById("request-schema-none");
+  const formV2 = v2Vectors.kxe1[0]?.envelopeBase64url ?? "";
+  const answerV1 = envelopeVectors.kxr1.envelopeBase64url;
+  const answerV2 = v2Vectors.kxr2.envelopeBase64url;
+
+  async function createRequest(fill: number, form: string): Promise<{ readonly expiry: number; readonly locator: string; readonly ownerToken: string; readonly writeToken: string }> {
+    const now = unixSeconds();
+    const locator = filledBase64Url(16, fill);
+    const writeToken = filledBase64Url(32, fill + 1);
+    const ownerToken = filledBase64Url(32, fill + 2);
+    const created = await exports.default.fetch(apiRequest("/api/v1/requests", {
+      attemptId: filledBase64Url(16, fill + 3),
+      clientNotAfter: now + 900,
+      envelope: envelopeAt(form, now + 900, "kxe1"),
+      locator,
+      ownerToken,
+      settleNotAfter: now + 30,
+      ttlSeconds: 900,
+      writeToken
+    }, await creationCookie(fill)));
+    expect(created.status).toBe(200);
+    return { expiry: now + 900, locator, ownerToken, writeToken };
+  }
+
+  function submit(request: { readonly locator: string; readonly writeToken: string }, envelope: string): Promise<Response> {
+    return exports.default.fetch(apiRequest("/api/v1/requests/submit", { envelope, locator: request.locator, writeToken: request.writeToken }));
+  }
+
+  test("stores and releases a version 2 form and answer unchanged", async () => {
+    const request = await createRequest(121, formV2);
+    const schema = await exports.default.fetch(apiRequest("/api/v1/requests/schema", { locator: request.locator, writeToken: request.writeToken }));
+    expect(encodeBase64Url(new Uint8Array(await schema.arrayBuffer()))).toBe(envelopeAt(formV2, request.expiry, "kxe1"));
+    const answer = envelopeAt(answerV2, request.expiry, "answer");
+    expect((await submit(request, answer)).status).toBe(200);
+    const pickup = await exports.default.fetch(apiRequest("/api/v1/requests/pickup", { locator: request.locator, ownerToken: request.ownerToken }));
+    expect(pickup.status).toBe(200);
+    expect(encodeBase64Url(new Uint8Array(await pickup.arrayBuffer()))).toBe(answer);
+  });
+
+  test.each([
+    ["a version 1 answer to a version 2 request", 131, formV2, answerV1, answerV2],
+    ["a version 2 answer to a version 1 request", 141, formV1, answerV2, answerV1]
+  ])("refuses %s and still accepts the matching one", async (_name, fill, form, wrong, right) => {
+    const request = await createRequest(fill, form);
+    const digest = parseKxe1Envelope(form).schemaDigest;
+    const mismatched = Uint8Array.from(parseResponseEnvelope(envelopeAt(wrong, request.expiry, "answer")).bytes);
+    mismatched.set(digest, 16);
+    expect((await submit(request, encodeBase64Url(mismatched))).status).toBe(404);
+    expect((await submit(request, envelopeAt(right, request.expiry, "answer"))).status).toBe(200);
+  });
+
+  test("treats a request stored before version 2 as version 1", async () => {
+    const request = await createRequest(151, formV1);
+    await runInDurableObject(env.REQUEST_OBJECTS.getByName(request.locator), async (_instance, state) => {
+      const record = await state.storage.get<RequestRecord>(RECORD_KEY);
+      if (record === undefined) throw new Error("missing request record");
+      const { protocolVersion, ...legacy } = record;
+      expect(protocolVersion).toBe(1);
+      await state.storage.put(RECORD_KEY, legacy);
+    });
+    expect((await submit(request, envelopeAt(answerV1, request.expiry, "answer"))).status).toBe(200);
+    const pickup = await exports.default.fetch(apiRequest("/api/v1/requests/pickup", { locator: request.locator, ownerToken: request.ownerToken }));
+    expect(pickup.status).toBe(200);
   });
 });
 

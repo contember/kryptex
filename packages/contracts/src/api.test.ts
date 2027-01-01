@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import envelopeVectors from "../../../vectors/v1/envelopes.json";
+import v2Vectors from "../../../vectors/v2/request.json";
 import {
   parseApiErrorResponse,
   parseApiJsonText,
@@ -204,6 +205,9 @@ describe("all API route bodies", () => {
     expect(() => parseSendCreateRequest({ ...send.value, clientNotAfter: clientNotAfter + 1 })).toThrow();
     expect(() => parseSendCreateRequest({ ...send.value, envelope: schemaEnvelope })).toThrow();
     expect(() => parseRequestCreateRequest({ ...request.value, envelope: sendEnvelope })).toThrow();
+    const v2Form = v2Vectors.kxe1[0]?.envelopeBase64url;
+    expect(parseRequestCreateRequest({ ...request.value, envelope: v2Form }).envelope).toBe(v2Form);
+    expect(() => parseSendCreateRequest({ ...send.value, envelope: v2Form })).toThrow();
   });
 
   test("rejects malformed lengths, pad bits, TTLs, and states", () => {

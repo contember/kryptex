@@ -36,6 +36,8 @@ export {
   type KryptexBundle,
   type RequestPickupBundle,
   type RequestWriteBundle,
+  type RequestWriteBundleV1,
+  type RequestWriteBundleV2,
   type SendManagementBundle,
   type SendRecipientBundle
 } from "./bundles.js";
@@ -57,14 +59,14 @@ export {
   type Kxe1Header
 } from "./kxe1.js";
 export {
-  deriveHpkeKeyPair,
+  deriveRecipientKeyPair,
   openRequestResponse,
-  parseKxr1Header,
+  parseResponseHeader,
   receiptBase64Url,
   receiptDisplay,
   sealRequestResponse,
-  type HpkeKeyPairBytes,
-  type Kxr1Header,
   type OpenResponseOptions,
+  type RecipientKeyPairBytes,
+  type ResponseHeader,
   type SealResponseOptions
-} from "./kxr1.js";
+} from "./kxr.js";
