@@ -90,7 +90,9 @@ The workflow owns these resources and values:
 
 It does not own the `kryptex-ciphertext` bucket, its lifecycle rule or its public access; [R2 candidate lifecycle backstop](./r2-lifecycle.md) says how to set and read them.
 
-Wrangler runs without `--strict`, so a deploy overwrites a change made to the Worker in the Cloudflare dashboard or through the API, with only a warning in the log. Make every such change in `packages/worker/wrangler.jsonc`. Strict mode cannot be used with the broker: Cloudflare records a deploy through it as made by the API, not by Wrangler, and strict mode then refuses every later deploy. Secrets from the secrets file are additive; removing an obsolete secret requires a separate deliberate operation.
+Wrangler runs without `--strict`. Strict mode cannot be used with the broker: Cloudflare records a deploy through it as made by the API, not by Wrangler, and strict mode then refuses every later deploy. Two things that strict mode would stop are therefore only warnings in the log: the deploy overwrites bindings, variables and settings that were changed outside this workflow, and a variable or binding replaces a secret of the same name. Change them in `packages/worker/wrangler.jsonc` or in the `production` environment, never in the Cloudflare dashboard. The warning about the script API appears after every deploy through the broker, so it does not reveal a foreign change.
+
+Secrets from the secrets file are additive; removing an obsolete secret requires a separate deliberate operation.
 
 ## Smoke checks
 
